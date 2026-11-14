@@ -123,6 +123,8 @@ Unknown command: set-component-enabled-setting
 - [x] v0.7 完全静默开关热点：`ConnectivityManager.stopTethering/startTethering` + 一次 `WRITE_SETTINGS` AppOp 授权；事件驱动自动关闭也变为零界面
 - [x] v0.8 精简界面：热点图标、开/关按钮置顶、密码明文、内置预设 `iCar 03` / `123456789`、选择跨重启记住
 - [x] 固定名称密码实测生效：`setui` 写入后 hostapd 的 SSID 从随机值 `ee9826955ef6` 变为 `iCar 03` / `iCar03-AP`
+- [x] **用户重新上电实测**：`WRITE_SETTINGS` AppOp 授权与固定名称密码**跨开机均保持**，无需每次重写
+- [x] v0.9 应用图标：`tools/gen_icon.py` 生成 PNG，`android:icon="@drawable/ic_launcher"` 引用，aapt2 打进 APK
 
 ## 未完成 / TODO
 

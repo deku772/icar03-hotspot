@@ -7,7 +7,7 @@ set -u
 DEV="${DEV:-10.181.20.197:5555}"
 ADB_DEFAULT="/c/Users/23725/AppData/Local/Microsoft/WinGet/Packages/Google.PlatformTools_Microsoft.Winget.Source_8wekyb3d8bbwe/platform-tools/adb.exe"
 ADB="${ADB:-$ADB_DEFAULT}"
-APK="${APK:-C:/Users/23725/WorkBuddy/icar03/hotspot-app/iCar03-HotspotControl-v0.8.apk}"
+APK="${APK:-C:/Users/23725/WorkBuddy/icar03/hotspot-app/iCar03-HotspotControl-v0.9.apk}"
 PKG="com.icar03.hotspot"
 COMP="$PKG/.CmdReceiver"
 A11Y="$PKG/.A11yService"

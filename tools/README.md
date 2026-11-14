@@ -9,6 +9,7 @@
 | `dex_scan.py` | 扫描 DEX 字节码里的 `const-string` 引用、方法调用与常量；支持 `hex:` / `call:` / `class:` / 普通字符串四种查询 |
 | `disasm.py` | 极简 DEX 方法反汇编（常量 + 引用），用于定位 Carlink 隐藏面板三连击绑定控件 |
 | `dex_find.py` | 按类名在**标准 DEX** 中定位类并反汇编其方法（含指令宽度表、switch/array payload 处理） |
+| `gen_icon.py` | 纯标准库生成 launcher 应用图标 PNG（蓝色圆角 + 白色 WiFi 热点符号，3×3 超采样抗锯齿），输出到 `app/res/drawable/ic_launcher.png` |
 
 ## 用法示例
 
