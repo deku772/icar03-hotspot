@@ -1,6 +1,6 @@
 # 03 APP 架构与设计
 
-包名 `com.icar03.hotspot`，当前版本 `0.4-event-driven`（`versionCode=4`）。
+包名 `com.icar03.hotspot`，当前版本 `0.5-boot-retry`（`versionCode=5`）。
 
 ## 组件
 
@@ -83,7 +83,30 @@ HotspotCtl.log(c, "AUTO", "检测到系统开机自启热点 → 立即关闭（
 boolean ok = HotspotCtl.turn(c, false, true);
 ```
 
-`GuardService` 只在无障碍未连接时保留 30 秒兜底巡检；一旦 `A11yService.active()` 为真就 `stopSelf()`。
+### v0.5：冷启动失败的三层保险
+
+v0.4 在真实冷启动暴露过一次漏关：开机瞬间系统设置页尚未就绪，首次点击 `[FAIL]`；旧的固定 6 秒节流把后续广播全部挡掉，且 `GuardService` 一见 `A11yService.active()` 就 `stopSelf()`，于是彻底没有兜底。
+
+v0.5 改为（全部由事件 / 失败触发，**不是定时轮询**）：
+
+1. **失败退避重试** `A11yService.autoCorrect(c, attempt)`：同一时刻只跑一条纠正链（`autoCorrectBusy`），失败后按 `4s / 8s / 15s / 30s / 60s` 重试；每次重试前重新确认 `mode == off` 且热点仍开着，成功即停。
+2. **开机一次性自检** `A11yService.scheduleBootCheck(c, 20000)`：`BootReceiver` 收到开机 / 应用替换广播后延迟 20 秒检查一次，覆盖广播漏收、无障碍连接晚的情况，只跑一次。
+3. **守护服务达标才退出**：`GuardService.check()` 只有在 `A11yService.active()` **且当前状态已符合目标**时才 `stopSelf()`；状态仍不符时不退出，调用 `scheduleBootCheck(c, 0)` 补触发纠正链。无障碍未连接时仍保留原来的 30 秒兜底巡检。
+
+真机验证（v0.5 安装后复现开机失败并自动恢复）：
+
+```
+22:03:41 [BOOT] 开机自检：模式=off 热点=开 无障碍=已连接
+22:03:45 [AUTO] 关闭结果 = [FAIL] 未能关闭，详见通道日志
+22:03:45 [AUTO] 开机阶段系统设置页可能未就绪 → 4s 后重试（失败退避，非轮询）
+22:03:49 [AUTO] 第 2 次重试关闭热点
+22:03:50 [AUTO] 关闭结果 = [OK] 已关闭
+22:04:01 [BOOT] 开机自检：模式=off 热点=关 无障碍=已连接
+```
+
+> 注意：`adb shell am broadcast -a android.intent.action.BOOT_COMPLETED` 会被系统拒绝
+> （`Permission Denial: not allowed to send broadcast ... from uid=2000`），
+> 所以开机自检路径靠 `MY_PACKAGE_REPLACED` 或真实开机广播验证。
 
 > 广播 action 踩过坑：只监听 `WIFI_AP_STATE_CHANGED_ACTION` 收不到，车机实际发的是
 > `android.net.wifi.WIFI_AP_STATE_CHANGED`（`wifi_state=12/13`）和

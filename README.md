@@ -8,7 +8,7 @@
 2. 第三方 APP 无系统签名权限，无法直接调用 `WifiManager.stopSoftAp()`；
 3. 用户希望永久开启 / 永久关闭热点，并记忆热点名称与密码。
 
-> 当前状态：**APP v0.4 已可稳定工作（事件驱动，零轮询）**。系统设置的 7 个 DEX 已全部反汇编，确认「车机上根本不存在开机自启热点的用户开关」，并定位到开机广播拉起热点的调用链；但 **无 root / 无系统签名时无法从系统侧真正禁用**，工程上采用事件驱动兜底。详见 [`docs/02-boot-hotspot-re.md`](docs/02-boot-hotspot-re.md)。
+> 当前状态：**APP v0.5 已可稳定工作（事件驱动 + 开机失败退避重试，零轮询）**。系统设置的 7 个 DEX 已全部反汇编，确认「车机上根本不存在开机自启热点的用户开关」，并定位到开机广播拉起热点的调用链；但 **无 root / 无系统签名时无法从系统侧真正禁用**，工程上采用事件驱动兜底。详见 [`docs/02-boot-hotspot-re.md`](docs/02-boot-hotspot-re.md)。
 
 ---
 
@@ -17,13 +17,13 @@
 | 问题 | 结论 |
 | --- | --- |
 | 热点是谁开的 | 不是 CarLink、不是 MiAuto。是系统应用 `com.chery.carsettings` 自己 |
-| 什么时候开 | 开机约 6 秒后，`wlan1` SoftAP 被拉起 |
+| 什么时候开 | `BOOT_COMPLETE` 后约 2.25 秒（开机约 6~7 秒），`wlan1` SoftAP 被拉起 |
 | 有用户开关吗 | **没有**。整个 CarSettings DEX 里中文"自启/热点"只有一句日志 `run: 开机自启` |
 | 触发机制 | `BOOT_COMPLETE` → CarSettings 起后台服务 → 反射 `startTethering`；**没有可写的布尔配置项** |
 | 第三方 APP 能直接关吗 | 不能。`startSoftAp/stopSoftAp` 需要 `NETWORK_STACK` 系统签名权限 |
 | 可行的控制通道 | 无障碍服务点击系统热点设置页开关（已实测成功） |
 | 能真正禁用自启吗 | 需要 root / 系统签名 / 改系统分区。`pm disable` 被厂商 shell 策略拒绝，无 `su` |
-| 当前方案 | 监听热点状态广播，系统一开就立刻关掉（事件驱动，无 3 秒轮询） |
+| 当前方案 | 监听热点状态广播，系统一开就立刻关；开机首次失败会自动退避重试 |
 
 ---
 
@@ -104,22 +104,38 @@ adb shell am broadcast -n com.icar03.hotspot/.CmdReceiver \
 
 ## 为什么不是每 3 秒轮询
 
-早期版本用 `Handler.postDelayed(..., 3000)` 巡检，被明确否掉了。v0.4 改为：
+早期版本用 `Handler.postDelayed(..., 3000)` 巡检，被明确否掉了。v0.4 起改为事件驱动：
 
 - `A11yService` 注册热点状态广播：
   - `android.net.wifi.WIFI_AP_STATE_CHANGED`
   - `android.net.wifi.WIFI_AP_STATE_CHANGED_ACTION`
   - `android.net.conn.TETHER_STATE_CHANGED`
 - 收到"热点已开"且当前模式为 `off` 时立即关闭；
-- `GuardService` 检测到无障碍已连接就**自行退出**，只在无障碍不可用时保留 30 秒兜底巡检。
+- `GuardService` 只在状态**确实达标**且无障碍已连接时自行退出，无障碍不可用时保留 30 秒兜底巡检。
 
-实测日志：
+### v0.5 修的坑（真机冷启动实测出来的）
+
+v0.4 在**真实冷启动**时失败过一次：开机瞬间系统设置页还没就绪，第一次点开关 `[FAIL]`；而旧的 6 秒节流把后续广播全挡掉，`GuardService` 又因无障碍已连接提前退出，结果彻底漏关，热点一直开着。
+
+v0.5 加三层保险，**全部是事件/失败触发，不是定时轮询**：
+
+1. **失败退避重试**：`autoCorrect()` 失败后按 4s / 8s / 15s / 30s / 60s 重试，每次重试前重新确认模式与热点状态，成功即停；
+2. **开机一次性自检**：`BootReceiver` 延迟 20 秒做一次自检，覆盖广播漏收 / 无障碍连接晚的情况，只跑一次；
+3. **守护服务达标才退出**：`GuardService` 发现状态仍不符目标时不退出，补触发纠正链。
+
+真机验证日志（v0.5 安装后复现了开机失败，随后自动重试成功）：
 
 ```
-[APSTATE] 收到 android.net.wifi.WIFI_AP_STATE_CHANGED wifi_state=13 实际热点=开 模式=off
-[AUTO] 检测到系统开机自启热点 → 立即关闭（事件驱动，无轮询）
-[AUTO] 自动关闭结果 = [OK] 已关闭
+22:03:41 [BOOT] 开机自检：模式=off 热点=开 无障碍=已连接
+22:03:41 [AUTO] 检测到系统开机自启热点 → 立即关闭（事件驱动，无轮询）
+22:03:45 [AUTO] 关闭结果 = [FAIL] 未能关闭，详见通道日志
+22:03:45 [AUTO] 开机阶段系统设置页可能未就绪 → 4s 后重试（失败退避，非轮询）
+22:03:49 [AUTO] 第 2 次重试关闭热点
+22:03:50 [AUTO] 关闭结果 = [OK] 已关闭
+22:04:01 [BOOT] 开机自检：模式=off 热点=关 无障碍=已连接
 ```
+
+系统侧复核：`Tether state` 中 `wlan1` 消失，`Upstream wanted: false`。
 
 ## 目录
 
@@ -145,6 +161,7 @@ docs/        车机环境、系统层逆向、APP 设计、实测记录
 
 - 真正的系统级禁用自启仍需要 root / 系统签名 / 修改系统分区；当前用事件驱动兜底。
 - 开发期 `NODE` 控件树日志曾可能包含密码框明文，需进一步脱敏。
+- 系统自己把 SSID/明文密码写进 logcat（`WeCarFramework setWifiApInfo`），后续可用 adb 直接读取凭据替代无障碍点密码弹窗。
 - `WirelessProxy` 的底层触发条件（QNX/MCU 侧）尚未完全确认。
 
 ## 免责

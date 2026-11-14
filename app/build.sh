@@ -10,7 +10,7 @@ AAPT2="$BT/aapt2dir/aapt2.exe"
 ANDROID_JAR="$BT/android.jar"        # 供 aapt2 -I 使用（含 framework resources.arsc）
 JAVAC_JAR="$BT/android28.jar"        # 供 javac 使用（API 28 完整类，含隐藏 API）
 OUT="$APP/out"
-APK="$APP/iCar03-HotspotControl-v0.1.apk"
+APK="$APP/iCar03-HotspotControl-v0.5.apk"
 KS="$APP/icar03.keystore"
 
 rm -rf "$OUT"

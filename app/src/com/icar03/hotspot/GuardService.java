@@ -82,15 +82,22 @@ public class GuardService extends Service {
             stopSelf();
             return;
         }
-        // 无障碍已连接时由系统广播事件驱动，巡检服务立即退出，不占用资源
-        if (A11yService.active()) {
-            HotspotCtl.log(this, "GUARD", "事件驱动已接管（热点状态广播 + CarLink 窗口监听），"
-                    + "巡检服务自行退出，零轮询");
-            stopSelf();
-            return;
-        }
         boolean on = HotspotCtl.isOn(this);
         boolean want = mode.equals("on");
+        // 无障碍已连接时由系统广播事件驱动；但只有「状态确实达标」才退出。
+        // 开机瞬间点击失败时不能提前退出，否则会像 v0.4 那样彻底漏掉。
+        if (A11yService.active()) {
+            if (on == want) {
+                HotspotCtl.log(this, "GUARD", "事件驱动已接管且状态符合目标 → 巡检服务自行退出，零轮询");
+                stopSelf();
+            } else {
+                HotspotCtl.log(this, "GUARD", "事件驱动已接管但状态仍不符目标（热点="
+                        + (on ? "开" : "关") + " 目标=" + (want ? "开" : "关")
+                        + "）→ 补触发纠正链，巡检暂不退出");
+                A11yService.scheduleBootCheck(getApplicationContext(), 0);
+            }
+            return;
+        }
         ticks++;
 
         if (on != want) {

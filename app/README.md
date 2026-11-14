@@ -44,7 +44,7 @@ JDK="$BT/jdk/jdk-17.0.21+9/bin"
 AAPT2="$BT/aapt2dir/aapt2.exe"
 ANDROID_JAR="$BT/android.jar"
 JAVAC_JAR="$BT/android28.jar"
-APK="$APP/iCar03-HotspotControl-v0.4.apk"   # 改这里指定版本号
+APK="$APP/iCar03-HotspotControl-v0.5.apk"   # 改这里指定版本号
 ```
 
 然后：
@@ -77,7 +77,7 @@ cd app
 
 ```bash
 adb connect 10.181.20.197:5555
-adb install -r iCar03-HotspotControl-v0.4.apk
+adb install -r iCar03-HotspotControl-v0.5.apk
 ```
 
 或直接 `../scripts/icar03_app.sh install`，它会同时重新绑定无障碍服务并备份原有服务列表。

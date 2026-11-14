@@ -40,5 +40,8 @@ public class BootReceiver extends BroadcastReceiver {
         HotspotCtl.log(c, "BOOT", started
                 ? "守护已启动，将持续把热点拉回目标状态"
                 : "守护启动失败，请打开 APP 手动启用永久模式");
+        // 开机阶段系统设置页/无障碍服务可能还没就绪，事件驱动第一次点击常失败：
+        // 延迟 20 秒做一次自检补触发（只跑一次，不是轮询）。
+        A11yService.scheduleBootCheck(c.getApplicationContext(), 20000);
     }
 }

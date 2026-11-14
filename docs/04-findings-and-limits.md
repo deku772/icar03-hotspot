@@ -38,6 +38,43 @@ Tether state:
   Current upstream interface(s): null
 ```
 
+### v0.4 冷启动漏关（真实故障）
+
+21:39 车机冷启动时，v0.4 的事件驱动**失败**：
+
+```
+21:39:38 [APSTATE] 收到 android.net.wifi.WIFI_AP_STATE_CHANGED wifi_state=12 实际热点=开 模式=off
+21:39:38 [APSTATE] 收到 android.net.wifi.WIFI_AP_STATE_CHANGED wifi_state=13 实际热点=开 模式=off
+21:39:42 [AUTO] 自动关闭结果 = [FAIL] 未能关闭，详见通道日志
+```
+
+之后没有 `wifi_state=10/11` 的关闭记录；系统侧 `wlan1 - TetheredState`、`Upstream wanted: true`，热点一直开着。
+原因：开机瞬间系统设置页未就绪导致首次点击失败，旧的固定 6 秒节流挡掉了后续广播，失败又无重试，
+且 `GuardService` 因无障碍已连接提前退出。
+
+### v0.5 修复后真机验证（失败 → 退避重试 → 成功）
+
+```
+22:03:41 [BOOT] 开机自检：模式=off 热点=开 无障碍=已连接
+22:03:41 [AUTO] 检测到系统开机自启热点 → 立即关闭（事件驱动，无轮询）
+22:03:45 [AUTO] 关闭结果 = [FAIL] 未能关闭，详见通道日志
+22:03:45 [AUTO] 开机阶段系统设置页可能未就绪 → 4s 后重试（失败退避，非轮询）
+22:03:49 [AUTO] 第 2 次重试关闭热点
+22:03:50 [AUTO] 关闭结果 = [OK] 已关闭
+22:04:01 [BOOT] 开机自检：模式=off 热点=关 无障碍=已连接
+```
+
+系统侧复核：
+
+```
+  Tether state:
+    Upstream wanted: false
+    Current upstream interface(s): null
+```
+
+`wlan1` 已从 Tether state 消失。另注：用 `am broadcast -a BOOT_COMPLETED` 模拟开机被系统拒绝
+（`uid=2000` 无权限），本次自检由安装时的 `MY_PACKAGE_REPLACED` 触发，行为与真实开机一致。
+
 ### 模式设置
 
 ```
@@ -81,6 +118,8 @@ Unknown command: set-component-enabled-setting
 - [x] 定位 `BootBroadcastReceiver` / `SystemSettingsService` / `WifiHotspotManager` / `TetheringManager` 调用链
 - [x] 确认系统里**没有**"开机自启热点"的用户开关
 - [x] 创建公开仓库 `deku772/icar03-hotspot`
+- [x] 修复 v0.4 冷启动漏关：失败退避重试 + 开机一次性自检 + 守护服务达标才退出（v0.5），真机复现失败后自动恢复
+- [x] 事件驱动重复触发的节流（`autoCorrectBusy` 保证同一时刻只有一条纠正链）
 
 ## 未完成 / TODO
 
@@ -89,7 +128,6 @@ Unknown command: set-component-enabled-setting
 - [ ] 排查 `com.mengbo.usercenter` / `com.tencent.weixiniot`（WeCar 投屏框架）是否也有"AP 常开"配置；`onOpenWifiAp` 与 `setWifiApInfo` 日志值得继续追
 - [ ] 评估 `cmd package suspend` / `hide`：能冻结包但会废掉整车设置，风险过高，未执行
 - [ ] APP `NODE` 控件树日志脱敏（避免明文密码）
-- [ ] 事件驱动重复触发的节流
 - [ ] 利用 `WeCarFramework setWifiApInfo` 日志直接读取 SSID/密码（比无障碍点弹窗更稳）
 - [ ] 若未来拿到 root / 系统签名：禁用 `BootBroadcastReceiver` 或 patch `SystemSettingsService`，并把 APP 降级为纯状态管理工具
 

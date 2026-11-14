@@ -48,6 +48,84 @@ public class A11yService extends AccessibilityService {
     private BroadcastReceiver apReceiver;
     private boolean apRegistered;
     private static volatile long lastAutoCorrect;
+    private static volatile boolean autoCorrectBusy;
+    /** 开机阶段系统设置页可能还没就绪：失败后按退避间隔重试，是失败重试而不是定时轮询。 */
+    private static final int[] AUTO_RETRY_MS = {4000, 8000, 15000, 30000, 60000};
+
+    /** 事件驱动入口：同一时刻只跑一条纠正链。 */
+    private static void startAutoCorrect(final Context c, final int attempt) {
+        if (autoCorrectBusy) {
+            return;
+        }
+        autoCorrectBusy = true;
+        new Thread(new Runnable() {
+            public void run() {
+                autoCorrect(c, attempt);
+            }
+        }, "icar03-autooff").start();
+    }
+
+    private static void autoCorrect(final Context c, final int attempt) {
+        try {
+            if (!"off".equals(HotspotCtl.mode(c)) || (attempt > 0 && !HotspotCtl.isOn(c))) {
+                HotspotCtl.log(c, "AUTO", "状态已符合目标（热点已关或模式已改），停止纠正链");
+                autoCorrectBusy = false;
+                return;
+            }
+            if (attempt == 0) {
+                HotspotCtl.log(c, "AUTO", "检测到系统开机自启热点 → 立即关闭（事件驱动，无轮询）");
+            } else {
+                HotspotCtl.log(c, "AUTO", "第 " + (attempt + 1) + " 次重试关闭热点");
+            }
+            boolean ok = HotspotCtl.turn(c, false, true);
+            HotspotCtl.log(c, "AUTO", "关闭结果 = "
+                    + (ok ? "[OK] 已关闭" : "[FAIL] 未能关闭，详见通道日志"));
+            HotspotCtl.writeResult(c, "auto-off", ok,
+                    ok ? "开机自启热点已被事件驱动关闭" : "开机自启热点关闭失败");
+            if (ok) {
+                lastAutoCorrect = SystemClock.elapsedRealtime();
+                autoCorrectBusy = false;
+                return;
+            }
+            if (attempt + 1 < AUTO_RETRY_MS.length) {
+                final int delay = AUTO_RETRY_MS[attempt];
+                HotspotCtl.log(c, "AUTO", "开机阶段系统设置页可能未就绪 → " + (delay / 1000)
+                        + "s 后重试（失败退避，非轮询）");
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                        new Runnable() {
+                            public void run() {
+                                new Thread(new Runnable() {
+                                    public void run() {
+                                        autoCorrect(c, attempt + 1);
+                                    }
+                                }, "icar03-autooff-retry").start();
+                            }
+                        }, delay);
+            } else {
+                autoCorrectBusy = false;
+                HotspotCtl.log(c, "AUTO", "[FAIL] 连续 " + AUTO_RETRY_MS.length
+                        + " 次未关闭，等待下一次热点状态广播或开机自检");
+            }
+        } catch (Throwable t) {
+            autoCorrectBusy = false;
+            HotspotCtl.log(c, "AUTO", "纠正链异常：" + HotspotCtl.brief(t));
+        }
+    }
+
+    /** 开机后一次性延迟自检：防止开机广播漏收 / 无障碍服务连接晚。只跑一次，不是轮询。 */
+    public static void scheduleBootCheck(final Context c, long delayMs) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+            public void run() {
+                HotspotCtl.log(c, "BOOT", "开机自检：模式=" + HotspotCtl.mode(c)
+                        + " 热点=" + (HotspotCtl.isOn(c) ? "开" : "关")
+                        + " 无障碍=" + (active() ? "已连接" : "未连接"));
+                if ("off".equals(HotspotCtl.mode(c)) && HotspotCtl.isOn(c) && !autoCorrectBusy) {
+                    HotspotCtl.log(c, "BOOT", "开机自检发现热点仍开着 → 补触发一次纠正链");
+                    startAutoCorrect(c, 0);
+                }
+            }
+        }, delayMs);
+    }
 
     public static boolean active() {
         return self != null;
@@ -191,21 +269,8 @@ public class A11yService extends AccessibilityService {
                 if (!"off".equals(mode) || !HotspotCtl.isOn(c)) {
                     return;
                 }
-                long now = SystemClock.elapsedRealtime();
-                if (now - lastAutoCorrect < 6000) {
-                    return;
-                }
-                lastAutoCorrect = now;
-                new Thread(new Runnable() {
-                    public void run() {
-                        HotspotCtl.log(c, "AUTO", "检测到系统开机自启热点 → 立即关闭（事件驱动，无轮询）");
-                        boolean ok = HotspotCtl.turn(c, false, true);
-                        HotspotCtl.log(c, "AUTO", "自动关闭结果 = "
-                                + (ok ? "[OK] 已关闭" : "[FAIL] 未能关闭，详见通道日志"));
-                        HotspotCtl.writeResult(c, "auto-off", ok,
-                                ok ? "开机自启热点已被事件驱动关闭" : "开机自启热点关闭失败");
-                    }
-                }, "icar03-autooff").start();
+                // 交给带失败退避重试的纠正链；不再用固定 6s 节流把失败后的广播全部挡掉
+                startAutoCorrect(c.getApplicationContext(), 0);
             }
         };
         try {
