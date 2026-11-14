@@ -1,0 +1,101 @@
+# 04 实测记录、已完成与未完成
+
+## 关键实测证据
+
+### 开机自启（2026-11-14 21:39 冷启动）
+
+```
+21:39:31.579  MARK constructed
+21:39:35.770  ActivityManager: Sending BOOT_COMPLETE user #0
+21:39:37.240  ... com.chery.carsettingmodule.CarSettingModuleInitHelper$1.run:30 → startService
+21:39:37.997  android.hardware.wifi@1.0-service: Adding interface handle for wlan1
+21:39:38.023  WifiService: handleWifiApStateChange currentState=12 previousState=11 ifaceName=wlan1
+21:39:38.064  com.icar03.hotspot.A11yService$4 ← WIFI_AP_STATE_CHANGED   (APP 已收到广播)
+21:39:38.093  APP 打开 WIFI_TETHER_SETTINGS（比 ENABLING 晚 70ms，不是 APP 开的）
+21:39:38.641  adding TetheringInterfaceStateMachine for: wlan1
+21:39:38.643  [wlan1] InitialState got CMD_TETHER_REQUESTED
+21:39:38.669  wlan1 TETHERED 192.168.42.43/24
+21:39:38.693  SET master tether settings: ON
+21:39:55.094  pid 2270 com.mengbo.usercenter: onSubjectChange method = onOpenWifiAp
+21:39:55.201  pid 5196 com.tencent.weixiniot: WeCarFramework setWifiApInfo {"status":"1", ...}
+```
+
+即 `BOOT_COMPLETE` 后约 **2.25 秒**系统就把 SoftAP 拉到 ENABLING。
+
+### 事件驱动自动关闭
+
+```
+[APSTATE] 收到 android.net.wifi.WIFI_AP_STATE_CHANGED wifi_state=13 实际热点=开 模式=off
+[AUTO] 检测到系统开机自启热点 → 立即关闭（事件驱动，无轮询）
+[AUTO] 自动关闭结果 = [OK] 已关闭
+```
+
+最终 `dumpsys connectivity`：
+
+```
+Tether state:
+  Upstream wanted: false
+  Current upstream interface(s): null
+```
+
+### 模式设置
+
+```
+guard-off = OK | 守护模式 = off（事件驱动：热点状态广播即时纠正，零轮询）
+```
+
+### 反射通道被拒
+
+```
+WifiService: Neither user 10002 nor current process has android.permission.NETWORK_STACK
+SecurityException: App not allowed to read or update stored WiFi Ap config (uid = 10002)
+setWifiApEnabled 可用签名数 = 0
+stopSoftAp 签名数 = 1 / startSoftAp 签名数 = 1
+```
+
+### 系统层禁用被拒
+
+```
+Security exception: Shell cannot change component state for
+  com.chery.carsettings/com.chery.systemsettingmodule.Receiver.BootBroadcastReceiver to 2
+Security exception: Shell cannot change component state ... to 3
+/system/bin/sh: su: not found
+Unknown command: set-component-enabled-setting
+```
+
+## 已完成
+
+- [x] 安装并验证 Git Bash / GitHub CLI / GitHub Desktop / platform-tools / JDK17
+- [x] 全程 Git Bash，不使用 PowerShell
+- [x] 分析 MiAuto：所谓"关热点"只是跳系统设置页；全屏失败是普通 Activity 被车机窗口策略限制
+- [x] 分析 Carlink 全屏版：找到隐藏设置面板（首页标题三连击，间隔 < 550ms）、`bootAutoStart`、`supportApConnect` 等
+- [x] 实车确认热点由系统 `wlan1` 在开机约 6~7 秒拉起，与 Carlink / MiAuto 无关
+- [x] 打通"系统热点设置页 + UI 自动化点击开关"
+- [x] 从零搭建无 Gradle 的 APK 构建链
+- [x] 明确反射通道被签名权限拒绝的原因
+- [x] 无障碍通道成功关/开热点，提供 `[OK]` / `[FAIL]` 反馈
+- [x] 从系统界面读回热点名称 / 安全性 / 密码并记忆预填
+- [x] UI 按 `deku772/Icar03` 规范重写，截图验证
+- [x] "永久关闭"从 3 秒轮询改为事件驱动，实测成功
+- [x] 系统设置 APK 反编译：CDEX 识别、baksmali 反汇编 7 个 DEX
+- [x] 定位 `BootBroadcastReceiver` / `SystemSettingsService` / `WifiHotspotManager` / `TetheringManager` 调用链
+- [x] 确认系统里**没有**"开机自启热点"的用户开关
+- [x] 创建公开仓库 `deku772/icar03-hotspot`
+
+## 未完成 / TODO
+
+- [ ] **真正从系统侧禁用开机自启**：无 root / 无系统签名 / `pm disable` 被拒，尚未实现。当前用事件驱动兜底。
+- [ ] 100% 锁定开机瞬间调用 `startSoftAp` 的进程（已有 `CarSettingModuleInitHelper$1.run:30 startService` 强证据，但缺 framework 级调用栈）
+- [ ] 排查 `com.mengbo.usercenter` / `com.tencent.weixiniot`（WeCar 投屏框架）是否也有"AP 常开"配置；`onOpenWifiAp` 与 `setWifiApInfo` 日志值得继续追
+- [ ] 评估 `cmd package suspend` / `hide`：能冻结包但会废掉整车设置，风险过高，未执行
+- [ ] APP `NODE` 控件树日志脱敏（避免明文密码）
+- [ ] 事件驱动重复触发的节流
+- [ ] 利用 `WeCarFramework setWifiApInfo` 日志直接读取 SSID/密码（比无障碍点弹窗更稳）
+- [ ] 若未来拿到 root / 系统签名：禁用 `BootBroadcastReceiver` 或 patch `SystemSettingsService`，并把 APP 降级为纯状态管理工具
+
+## 风险提示
+
+- 改 `S56_HQX_03T` 车型属性会同时影响存储查询、显示、地图、语音等大量分支，不建议。
+- 冻结 / 隐藏 `com.chery.carsettings` 会让车机设置不可用。
+- 修改系统分区需解锁 bootloader 与刷机，可能失去保修。
+- 无障碍服务能读取界面文本，请自行评估隐私影响。

@@ -1,0 +1,127 @@
+package com.icar03.hotspot;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+
+/**
+ * 开发期命令接口。
+ * 用法（Git Bash / adb）：
+ *   adb shell am broadcast -a com.icar03.hotspot.CMD --es cmd off
+ * 每次命令都会写 /sdcard/Android/data/com.icar03.hotspot/files/last_result.txt
+ * 和 hotspot_log.txt，便于反馈成功与否。
+ */
+public class CmdReceiver extends BroadcastReceiver {
+
+    public static final String ACTION = "com.icar03.hotspot.CMD";
+    public static final String EXTRA_CMD = "cmd";
+
+    @Override
+    public void onReceive(final Context c, final Intent in) {
+        final PendingResult pr = goAsync();
+        final String cmd = in == null ? "" : String.valueOf(in.getStringExtra(EXTRA_CMD));
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    runCmd(c, in, cmd);
+                } catch (Throwable t) {
+                    result(c, cmd, false, "异常：" + HotspotCtl.brief(t));
+                } finally {
+                    pr.finish();
+                }
+            }
+        }, "icar03-cmd").start();
+    }
+
+    private void runCmd(Context c, Intent in, String cmd) {
+        HotspotCtl.log(c, "CMD", "==== 收到命令 [" + cmd + "] ====");
+        if (cmd.equals("off")) {
+            boolean ok = HotspotCtl.turn(c, false, false);
+            result(c, cmd, ok, ok ? "热点已关闭"
+                    : "反射关闭失败" + (A11yService.active() ? "，已自动转无障碍兜底（稍后看 A11Y 日志）"
+                            : "，无障碍未启用（见 A11Y 提示）"));
+        } else if (cmd.equals("on")) {
+            boolean ok = HotspotCtl.turn(c, true, false);
+            result(c, cmd, ok, ok ? "热点已开启"
+                    : "反射开启失败" + (A11yService.active() ? "，已自动转无障碍兜底（稍后看 A11Y 日志）"
+                            : "，无障碍未启用（见 A11Y 提示）"));
+        } else if (cmd.equals("status")) {
+            String s = HotspotCtl.statusText(c);
+            String[] ls = s.split("\n");
+            for (int i = 0; i < ls.length; i++) {
+                HotspotCtl.log(c, "STATE", ls[i]);
+            }
+            result(c, cmd, true, HotspotCtl.isOn(c) ? "热点当前开启" : "热点当前关闭");
+        } else if (cmd.equals("diag")) {
+            HotspotCtl.diagnose(c);
+            result(c, cmd, true, "诊断完成");
+        } else if (cmd.equals("a11y")) {
+            A11yService.report(c);
+            result(c, cmd, A11yService.active(),
+                    A11yService.active() ? "无障碍已连接" : "无障碍未连接（需用 ADB 启用）");
+        } else if (cmd.equals("guard-off") || cmd.equals("guard-on") || cmd.equals("guard-none")) {
+            String mode = cmd.substring(6);
+            HotspotCtl.setMode(c, mode);
+            if (!mode.equals("none")) {
+                c.startService(new Intent(c, GuardService.class));
+            }
+            result(c, cmd, true, "守护模式 = " + mode
+                    + (mode.equals("none") ? ""
+                    : (A11yService.active() ? "（事件驱动：热点状态广播即时纠正，零轮询）"
+                            : "（无障碍未连接，暂时 30 秒兜底巡检）")));
+        } else if (cmd.equals("carlink-on") || cmd.equals("carlink-off")) {
+            boolean v = cmd.equals("carlink-on");
+            c.getSharedPreferences(HotspotCtl.PREFS, Context.MODE_PRIVATE)
+                    .edit().putBoolean(A11yService.KEY_CARLINK, v).commit();
+            HotspotCtl.log(c, "MODE", "CarLink 启动即关热点 = " + (v ? "开启" : "关闭")
+                    + "（需无障碍服务已启用）");
+            A11yService.report(c);
+            result(c, cmd, true, "CarLink 触发 = " + v);
+        } else if (cmd.equals("dump")) {
+            boolean ok = A11yService.dumpUi(c);
+            result(c, cmd, ok, ok ? "控件树已写入日志（NODE 标签）" : "无障碍未连接");
+        } else if (cmd.equals("read")) {
+            boolean ok = A11yService.readInfo(c);
+            result(c, cmd, ok, ok ? "正在读取系统热点页，约 3 秒后看 READ/NODE 日志"
+                    : "无障碍未连接，只能用缓存值");
+        } else if (cmd.equals("setui")) {
+            String ssid = in == null ? null : in.getStringExtra("ssid");
+            String pass = in == null ? null : in.getStringExtra("pass");
+            if (ssid == null || ssid.length() == 0) {
+                ssid = c.getSharedPreferences(HotspotCtl.PREFS, Context.MODE_PRIVATE)
+                        .getString(HotspotCtl.KEY_SSID, "");
+            }
+            if (pass == null) {
+                pass = c.getSharedPreferences(HotspotCtl.PREFS, Context.MODE_PRIVATE)
+                        .getString(HotspotCtl.KEY_PASS, "");
+            }
+            boolean ok = A11yService.setCredentialsViaUi(c, ssid, pass);
+            result(c, cmd, ok, ok ? "正在通过系统界面写入名称/密码，约 4 秒后看 SETUI 日志"
+                    : "无障碍未连接");
+        } else if (cmd.equals("set")) {
+            String ssid = in == null ? null : in.getStringExtra("ssid");
+            String pass = in == null ? null : in.getStringExtra("pass");
+            if (ssid == null || ssid.length() == 0) {
+                result(c, cmd, false, "缺少 --es ssid 名称");
+                return;
+            }
+            HotspotCtl.setCredentials(c, ssid, pass);
+            HotspotCtl.Result r = HotspotCtl.applyConfig(c, ssid, pass);
+            result(c, cmd, r.ok, r.ok
+                    ? "名称/密码写入成功：" + ssid + "（重开热点后生效）"
+                    : "写入失败：" + r.err);
+        } else if (cmd.equals("clear")) {
+            HotspotCtl.clearLog();
+            result(c, cmd, true, "日志已清空");
+        } else {
+            result(c, cmd, false, "未知命令。可用：off | on | status | diag | a11y | "
+                    + "guard-off | guard-on | guard-none | carlink-on | carlink-off | set | clear");
+        }
+    }
+
+    private static void result(Context c, String cmd, boolean ok, String msg) {
+        String line = "[RESULT] " + cmd + " = " + (ok ? "OK" : "FAIL") + " | " + msg;
+        HotspotCtl.log(c, "CMD", line);
+        HotspotCtl.writeResult(c, cmd, ok, msg);
+    }
+}
