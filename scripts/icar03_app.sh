@@ -7,7 +7,7 @@ set -u
 DEV="${DEV:-10.181.20.197:5555}"
 ADB_DEFAULT="/c/Users/23725/AppData/Local/Microsoft/WinGet/Packages/Google.PlatformTools_Microsoft.Winget.Source_8wekyb3d8bbwe/platform-tools/adb.exe"
 ADB="${ADB:-$ADB_DEFAULT}"
-APK="${APK:-C:/Users/23725/WorkBuddy/icar03/hotspot-app/iCar03-HotspotControl-v0.5.apk}"
+APK="${APK:-C:/Users/23725/WorkBuddy/icar03/hotspot-app/iCar03-HotspotControl-v0.8.apk}"
 PKG="com.icar03.hotspot"
 COMP="$PKG/.CmdReceiver"
 A11Y="$PKG/.A11yService"
@@ -36,9 +36,17 @@ case "${1:-help}" in
     s "settings put secure enabled_accessibility_services '$BASE:$A11Y'" >/dev/null 2>&1
     s "settings put secure accessibility_enabled 1" >/dev/null 2>&1
     sleep 3
+    s "appops set $PKG WRITE_SETTINGS allow" >/dev/null 2>&1
+    echo "已授予 WRITE_SETTINGS AppOp（静默开关热点的前提）"
     s "am start -n $PKG/.MainActivity" | head -2
     cmd a11y >/dev/null
     echo "=== 完成。用 ./icar03_app.sh log 看结果 ==="
+    ;;
+
+  grant)
+    s "appops set $PKG WRITE_SETTINGS allow" >/dev/null 2>&1
+    echo "WRITE_SETTINGS AppOp：$(s "appops get $PKG WRITE_SETTINGS")"
+    echo "（静默开关热点的前提；重装 APP 后需重新执行）"
     ;;
 
   a11y-on)
@@ -58,7 +66,7 @@ case "${1:-help}" in
     if [ -f "$BACKUP" ]; then echo "最初备份：$(cat "$BACKUP")"; fi
     ;;
 
-  off|on|status|diag|a11y|read|dump|guard-off|guard-on|guard-none|carlink-on|carlink-off|clear)
+  off|on|status|diag|a11y|read|dump|guard-off|guard-on|guard-none|carlink-on|carlink-off|clear|probe|silent-on|silent-off)
     cmd "$1"
     ;;
 
@@ -117,7 +125,9 @@ case "${1:-help}" in
     cat <<'EOF'
 iCar 03 热点控制助手（Git Bash）
 
-  ./icar03_app.sh install              安装/升级 APK 并重新绑定无障碍
+  ./icar03_app.sh install              安装/升级 APK、重绑无障碍、授予 WRITE_SETTINGS
+  ./icar03_app.sh grant                 单独重新授予 WRITE_SETTINGS AppOp（静默前提）
+  ./icar03_app.sh probe                 探测静默通道是否可用
   ./icar03_app.sh a11y-on / a11y-off   启用 / 移除无障碍服务（保留原有服务）
   ./icar03_app.sh off | on             关闭 / 开启热点
   ./icar03_app.sh status | diag        状态 / 完整诊断

@@ -110,6 +110,30 @@ public class CmdReceiver extends BroadcastReceiver {
             result(c, cmd, r.ok, r.ok
                     ? "名称/密码写入成功：" + ssid + "（重开热点后生效）"
                     : "写入失败：" + r.err);
+        } else if (cmd.equals("probe")) {
+            HotspotCtl.Result r = HotspotCtl.probeConnectivity(c);
+            HotspotCtl.log(c, "PROBE", "反射通道：" + r.sig);
+            HotspotCtl.log(c, "PROBE", "结论：" + r.err);
+            result(c, cmd, r.ok, r.err);
+        } else if (cmd.equals("silent-off") || cmd.equals("silent-on")) {
+            boolean want = cmd.equals("silent-on");
+            HotspotCtl.Result r = HotspotCtl.silentTurn(c, want);
+            HotspotCtl.log(c, "SILENT", "静默" + (want ? "开" : "关") + "调用 "
+                    + r.sig + " → " + (r.ok ? "调用成功" : "失败：" + r.err));
+            for (int i = 0; i < 4; i++) {
+                try {
+                    Thread.sleep(1000L);
+                } catch (InterruptedException ignored) {
+                }
+                if (HotspotCtl.isOn(c) == want) {
+                    break;
+                }
+            }
+            boolean ok = HotspotCtl.isOn(c) == want;
+            HotspotCtl.log(c, "SILENT", "状态验证：热点=" + (HotspotCtl.isOn(c) ? "开" : "关")
+                    + " → " + (ok ? "[OK] 静默生效" : "[FAIL] 未生效"));
+            result(c, cmd, ok, ok ? "静默" + (want ? "开启" : "关闭") + "成功"
+                    : (r.ok ? "调用成功但状态未变化" : "调用失败：" + r.err));
         } else if (cmd.equals("clear")) {
             HotspotCtl.clearLog();
             result(c, cmd, true, "日志已清空");

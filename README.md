@@ -6,9 +6,10 @@
 
 1. 车机**每次开机都会自动打开热点**，系统设置里没有任何用户可见开关；
 2. 第三方 APP 无系统签名权限，无法直接调用 `WifiManager.stopSoftAp()`；
-3. 用户希望永久开启 / 永久关闭热点，并记忆热点名称与密码。
+3. 用户希望永久开启 / 永久关闭热点，并记忆热点名称与密码；
+4. 自动关闭热点时**不要弹出系统设置界面**、热点名称密码能固定。
 
-> 当前状态：**APP v0.5 已可稳定工作（事件驱动 + 开机失败退避重试，零轮询）**。系统设置的 7 个 DEX 已全部反汇编，确认「车机上根本不存在开机自启热点的用户开关」，并定位到开机广播拉起热点的调用链；但 **无 root / 无系统签名时无法从系统侧真正禁用**，工程上采用事件驱动兜底。详见 [`docs/02-boot-hotspot-re.md`](docs/02-boot-hotspot-re.md)。
+> 当前状态：**APP v0.8（精简界面 + 热点图标 + 开/关按钮置顶 + 明文预设 + 完全静默关闭）**。系统设置的 7 个 DEX 已全部反汇编，确认「车机上根本不存在开机自启热点的用户开关」，并定位到开机广播拉起热点的调用链；但 **无 root / 无系统签名时无法从系统侧真正禁用**，工程上采用事件驱动兜底。详见 [`docs/02-boot-hotspot-re.md`](docs/02-boot-hotspot-re.md)。
 
 ---
 
@@ -20,10 +21,12 @@
 | 什么时候开 | `BOOT_COMPLETE` 后约 2.25 秒（开机约 6~7 秒），`wlan1` SoftAP 被拉起 |
 | 有用户开关吗 | **没有**。整个 CarSettings DEX 里中文"自启/热点"只有一句日志 `run: 开机自启` |
 | 触发机制 | `BOOT_COMPLETE` → CarSettings 起后台服务 → 反射 `startTethering`；**没有可写的布尔配置项** |
-| 第三方 APP 能直接关吗 | 不能。`startSoftAp/stopSoftAp` 需要 `NETWORK_STACK` 系统签名权限 |
-| 可行的控制通道 | 无障碍服务点击系统热点设置页开关（已实测成功） |
+| `stopSoftAp()` 能用吗 | 不能，需要 `NETWORK_STACK` 签名权限 |
+| **能静默关吗** | **能**。`ConnectivityManager.stopTethering()` + 一次 `WRITE_SETTINGS` AppOp 授权（v0.7），完全不弹界面 |
+| 能固定名称密码吗 | **能**，但只能走系统设置界面写一次（`setui`）；`setWifiApConfiguration()` 是签名权限，反射写不进 |
 | 能真正禁用自启吗 | 需要 root / 系统签名 / 改系统分区。`pm disable` 被厂商 shell 策略拒绝，无 `su` |
-| 当前方案 | 监听热点状态广播，系统一开就立刻关；开机首次失败会自动退避重试 |
+| 内置预设 | 名称 `iCar 03` / 密码 `123456789`（明文保存、明文展示，首次运行自动写入） |
+| 当前方案 | 监听热点状态广播，系统一开就**静默**关掉；开机首次失败自动退避重试；开/关选择跨重启记住 |
 
 ---
 
@@ -46,48 +49,50 @@ root          无（/system/bin/sh: su: not found）
 全程 **Git Bash**，不使用 PowerShell。
 
 ```bash
-# 1. 安装 APP 并自动重新绑定无障碍服务
+# 1. 安装 APP：会自动重绑无障碍 + 授予 WRITE_SETTINGS AppOp（静默开关的前提）
 ./scripts/icar03_app.sh install
 
-# 2. 确认无障碍已连接
-./scripts/icar03_app.sh a11y
+# 2. 确认（可选）
+./scripts/icar03_app.sh a11y      # 无障碍已连接
+./scripts/icar03_app.sh probe     # 静默通道可用
+./scripts/icar03_app.sh grant     # 重装/恢复出厂后单独补授权
 
 # 3. 三种模式
-./scripts/icar03_app.sh guard-off     # 永久关闭：系统一开热点就立刻关（事件驱动）
+./scripts/icar03_app.sh guard-off     # 永久关闭：系统一开热点就静默关掉
 ./scripts/icar03_app.sh guard-on      # 永久开启
 ./scripts/icar03_app.sh guard-none    # 恢复系统默认
 
-# 4. 单次操作
+# 4. 单次操作（v0.7 起 off/on 默认走静默通道）
 ./scripts/icar03_app.sh off
 ./scripts/icar03_app.sh on
 ./scripts/icar03_app.sh status
-./scripts/icar03_app.sh read          # 从系统设置页读回热点名称/安全性/密码并预填
-./scripts/icar03_app.sh setui "iCar03-AP" "12345678"   # 通过系统界面写名称和密码
+./scripts/icar03_app.sh silent-off    # 强制只走静默通道，失败也不弹界面
+./scripts/icar03_app.sh read          # 从系统设置页读回名称/安全性/密码并预填
+./scripts/icar03_app.sh setui "iCar 03" "123456789"   # 把内置预设写入车机（仅此一次显示设置页）
 
 # 5. 看反馈
 ./scripts/icar03_app.sh result        # 最后一次操作的 [OK]/[FAIL]
-./scripts/icar03_app.sh log 60        # 日志
-./scripts/icar03_app.sh grep AUTO     # 过滤自动关闭记录
+./scripts/icar03_app.sh log 60
+./scripts/icar03_app.sh grep AUTO     # 自动关闭记录
 ./scripts/icar03_app.sh sysstate      # 系统侧真实热点状态
 ```
 
 也可以直接在 APP 界面操作：左侧导航 + 状态信息行 + 分段控件，UI 参照 `deku772/Icar03` 的 `UiKit.java` 规范实现。
 
-### 手动启用无障碍（如果 ADB 不方便）
-
-```
-设置 → 无障碍 → 找到「iCar03 热点控制」→ 打开
-```
-
-或 ADB 一键：
+### 手动授权（如果 ADB 不方便用脚本）
 
 ```bash
+# 静默开关热点所需（一次即可）
+adb shell appops set com.icar03.hotspot WRITE_SETTINGS allow
+
+# 无障碍兜底所需
 adb shell settings put secure accessibility_enabled 1
 adb shell settings put secure enabled_accessibility_services \
   "$(adb shell settings get secure enabled_accessibility_services | tr -d '\r\n'):com.icar03.hotspot/.A11yService"
 ```
 
 > 脚本会自动备份原来的无障碍服务列表到 `a11y_backup.txt`，不会覆盖车机原有的歌词/按键服务。
+> AppOps mode 持久化在 `/data/system/appops.xml`，重启车机应保留；**重装 APP / 恢复出厂后需重新 `grant`**。
 
 ## 开发期 ADB 命令接口
 
@@ -98,7 +103,7 @@ adb shell am broadcast -n com.icar03.hotspot/.CmdReceiver \
   -a com.icar03.hotspot.CMD --es cmd off
 ```
 
-支持：`off` `on` `status` `diag` `a11y` `dump` `read` `setui` `set` `guard-off` `guard-on` `guard-none` `carlink-on` `carlink-off` `clear`。
+支持：`off` `on` `status` `diag` `a11y` `dump` `read` `setui` `set` `guard-off` `guard-on` `guard-none` `carlink-on` `carlink-off` `clear` `probe` `silent-on` `silent-off`。
 
 每次命令都会把结果写到 `/sdcard/Android/data/com.icar03.hotspot/files/last_result.txt`，日志写到 `hotspot_log.txt`。
 
@@ -127,7 +132,6 @@ v0.5 加三层保险，**全部是事件/失败触发，不是定时轮询**：
 
 ```
 22:03:41 [BOOT] 开机自检：模式=off 热点=开 无障碍=已连接
-22:03:41 [AUTO] 检测到系统开机自启热点 → 立即关闭（事件驱动，无轮询）
 22:03:45 [AUTO] 关闭结果 = [FAIL] 未能关闭，详见通道日志
 22:03:45 [AUTO] 开机阶段系统设置页可能未就绪 → 4s 后重试（失败退避，非轮询）
 22:03:49 [AUTO] 第 2 次重试关闭热点
@@ -135,13 +139,117 @@ v0.5 加三层保险，**全部是事件/失败触发，不是定时轮询**：
 22:04:01 [BOOT] 开机自检：模式=off 热点=关 无障碍=已连接
 ```
 
-系统侧复核：`Tether state` 中 `wlan1` 消失，`Upstream wanted: false`。
+### 真实冷启动验收（用户熄火再上电，22:18）
+
+开机 `22:18:22.581 MARK constructed`，系统在 **22:18:28** 和 **22:18:50** 两次拉起热点，
+APP 两次都在 2~3 秒内关闭，且**第一次就成功、未触发退避重试**：
+
+```
+22:18:27 [A11Y] [OK] 无障碍服务已连接 / 已注册 3 个热点状态广播
+22:18:28 [AUTO] 检测到系统开机自启热点 → 立即关闭（事件驱动，无轮询）
+22:18:31 [AUTO] 关闭结果 = [OK] 已关闭
+22:18:50 [AUTO] 检测到系统开机自启热点 → 立即关闭（事件驱动，无轮询）
+22:18:52 [AUTO] 关闭结果 = [OK] 已关闭
+22:18:46 [BOOT] 收到 BOOT_COMPLETED，守护模式 = off
+22:19:06 [BOOT] 开机自检：模式=off 热点=关 无障碍=已连接
+22:18:46 [GUARD] 事件驱动已接管且状态符合目标 → 巡检服务自行退出，零轮询
+```
+
+22:19 之后持续观察到 22:21 无第三次拉起；`Tether state` 中无 `wlan1`、
+`Upstream wanted: false`。**真实冷启动验证通过。**
+
+## v0.7：完全静默 + 固定热点名称密码
+
+### 静默开关热点（不再弹出设置界面）
+
+之前必须打开 `WIFI_TETHER_SETTINGS` 让无障碍服务点击开关，所以屏幕上能看到设置页一闪。
+反编译车机系统设置 APP 时发现它用的是另一条通道：反射 `ConnectivityManager.mService` 的
+`startTethering(int, ResultReceiver, boolean, String)` / `stopTethering(int, String)`。
+
+实测这条路**不需要签名权限**，卡在：
+
+```
+ConnectivityManager.enforceTetherChangePermission
+  → Settings.checkAndNoteWriteSettingsOperation
+  → Settings.isCallingPackageAllowedToPerformAppOpsProtectedOperation
+```
+
+也就是 `WRITE_SETTINGS` 的 **AppOps** 检查，`appops set` 一次即可放行：
+
+```bash
+adb shell appops set com.icar03.hotspot WRITE_SETTINGS allow
+```
+
+授权后 `turn()` 优先走这条静默通道，失败才降级到无障碍/界面点击。
+（`icar03_app.sh install` 已自动执行该授权；`probe` 命令可随时探测。）
+
+实测（静默开 → 静默关）：
+
+```
+22:32:23 [SILENT] 静默开调用 startTethering(...) → 调用成功
+22:32:24 [SILENT] 状态验证：热点=开 → [OK] 静默生效
+22:32:32 [SILENT] 静默关调用 stopTethering(int,String) → 调用成功
+22:32:33 [SILENT] 状态验证：热点=关 → [OK] 静默生效
+```
+
+事件驱动自动关闭也已验证为静默（模拟系统自启，22:39）：
+
+```
+22:39:34 [AUTO] 检测到系统开机自启热点 → 立即关闭（事件驱动，无轮询）
+22:39:35 [OFF] 通道A2 静默 stopTethering(int,String) → [OK] 已关闭，全程未打开任何界面
+22:39:36 [AUTO] 关闭结果 = [OK] 已关闭
+```
+
+A11Y 的"请求通过系统开关"记录停在 22:18（v0.5 时代），22:39 没有新增 → 屏幕上什么都没出现。
+
+### 固定热点名称与密码
+
+- 系统层 `WifiManager.setWifiApConfiguration()` 仍被 `WifiServiceImpl` 的签名权限拒绝，
+  `WRITE_SETTINGS` AppOp 帮不上，`/data/misc/wifi/` 也不可读 → **反射写不进去**。
+- 可行通道：**通过系统设置界面写一次**（APP 的 `setui` / 界面里的「写入车机系统」按钮）。
+  这是主动的配置动作，与自动关闭时弹界面是两回事。
+
+```bash
+./icar03_app.sh setui "你的热点名" "你的密码"   # 会显示一次设置页
+```
+
+实测（22:42）：
+
+```
+[SETUI] 点开「热点名称」= true
+[SETUI] 名称 写入 = true（值：iCar03-AP）
+[SETUI] 密码 写入 = true（8 位）
+[SETUI] [OK] 名称与密码已通过系统界面写入
+11-14 22:42:10 E hostapd : Using interface wlan1 ... ssid "iCar03-AP"
+```
+
+写入前 hostapd 用系统随机值 `ee9826955ef6`，写入后变成 `iCar03-AP`，**配置确实生效**。
+
+> ⚠️ 待验证：系统此前每次开机都会重新生成随机 SSID（21:39 `ee98269549b9` → 22:18 `ee9826955ef6`），
+> 但那可能只是因为从未有过用户自定义配置（AOSP 只在配置为空时生成随机默认值）。
+> 需下次上电确认固定值是否保留；若被覆盖，只能在开机自检时再写一次（会牺牲静默）。
+
+## v0.8：精简界面
+
+按用户要求把界面砍到最少，`MainActivity` 整体重写：
+
+1. **顶部 WiFi 热点图标**：`HotspotIcon` 用 Canvas 自绘（三条弧线 + 中心圆点），不依赖任何 drawable 资源；
+2. **「关闭热点」/「开启热点」两个按钮置顶**，抬手就能点到；
+3. 状态卡：`当前状态` + `已记住：永久关闭（下次上电自动关）`；
+4. 预设卡：`名称 iCar 03` / `密码 123456789`，**密码明文，无星号无圆点**，点行可修改；
+5. 底部：恢复系统默认 + 版本。
+
+内置预设由 `HotspotCtl.ensurePreset()` 首次运行写入 SharedPreferences（只写一次，不覆盖用户后来改的值）。
+点按钮 = `setMode()` 记住选择 + 启动 `GuardService` + 异步 `HotspotCtl.turn()`；
+**关闭走静默通道，屏幕上不会出现任何界面**。界面每 2 秒刷新一次文字，仅 UI，不是控制轮询。
+
+> 按钮原本放在底部会被车机窗口挤出首屏，v0.8 提到顶部后不再需要滚动。
 
 ## 目录
 
 ```
 app/         独立 APK 源码（无 Gradle / Android Studio 依赖）
-scripts/     Git Bash 助手脚本（安装、无障碍、命令、日志、截图、CarLink 测试）
+scripts/     Git Bash 助手脚本（安装、授权、命令、日志、截图、CarLink 测试）
 tools/       APK / DEX / AXML / ARSC 逆向小工具（纯 Python，无第三方依赖）
 docs/        车机环境、系统层逆向、APP 设计、实测记录
 ```
@@ -154,12 +262,13 @@ docs/        车机环境、系统层逆向、APP 设计、实测记录
 
 - [`docs/01-device-and-toolchain.md`](docs/01-device-and-toolchain.md) — 车机环境、权限实测、工具链
 - [`docs/02-boot-hotspot-re.md`](docs/02-boot-hotspot-re.md) — **开机自启热点的完整逆向调用链**
-- [`docs/03-app-design.md`](docs/03-app-design.md) — APP 架构、三条控制通道、UI 规范
+- [`docs/03-app-design.md`](docs/03-app-design.md) — APP 架构、四条控制通道、UI 规范
 - [`docs/04-findings-and-limits.md`](docs/04-findings-and-limits.md) — 实测证据、已解决与未解决问题
 
 ## 已知限制 / TODO
 
-- 真正的系统级禁用自启仍需要 root / 系统签名 / 修改系统分区；当前用事件驱动兜底。
+- 真正的系统级禁用自启仍需要 root / 系统签名 / 修改系统分区；当前用静默事件驱动兜底。
+- 固定名称密码跨开机是否保留，待下一次上电确认。
 - 开发期 `NODE` 控件树日志曾可能包含密码框明文，需进一步脱敏。
 - 系统自己把 SSID/明文密码写进 logcat（`WeCarFramework setWifiApInfo`），后续可用 adb 直接读取凭据替代无障碍点密码弹窗。
 - `WirelessProxy` 的底层触发条件（QNX/MCU 侧）尚未完全确认。

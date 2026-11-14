@@ -122,6 +122,21 @@ v0.5 改为（全部由事件 / 失败触发，**不是定时轮询**）：
 
 另有独立开关 `KEY_CARLINK = "auto_off_on_carlink"`：检测到 `com.syncore.carlink` 窗口启动时自动关热点。
 
+## v0.8：精简界面
+
+用户要求精简展示，`MainActivity` 整体重写，只保留：
+
+1. 顶部 **WiFi 热点图标**（`HotspotIcon`，Canvas 自绘三条弧线 + 中心圆点，不依赖 drawable 资源）；
+2. **「关闭热点」/「开启热点」按钮置顶**（原来放底部会被车机窗口挤出首屏）；
+3. 状态卡：`当前状态` + `已记住：永久关闭（下次上电自动关）`；
+4. 预设卡：`名称 iCar 03` / `密码 123456789`，**密码明文**，点行可修改；
+5. 底部：恢复系统默认 + 版本。
+
+- 内置预设：`HotspotCtl.ensurePreset()` 首次运行写入 `SharedPreferences`，`KEY_PRESET_DONE` 保证不覆盖用户后来改的值。
+- 密码明文：状态区不再展示系统的 `KEY_INFO_PASS_MASK`，只展示预设值；`AlertDialog` 用 `TYPE_TEXT_VARIATION_VISIBLE_PASSWORD`。
+- 点按钮 = `setMode()` 记住选择 + 启动 `GuardService` + 异步 `HotspotCtl.turn()`；关闭走静默通道，完全不弹界面。
+- 界面每 2 秒刷新一次文字，**仅 UI 刷新，不是控制轮询**。
+
 ## UI 规范（参照 `deku772/Icar03` 的 `UiKit.java`）
 
 | 项 | 值 |

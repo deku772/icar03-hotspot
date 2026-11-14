@@ -33,6 +33,22 @@ public final class HotspotCtl {
     public static final String KEY_MODE = "mode";   // none | off | on
     public static final String KEY_SSID = "ssid";
     public static final String KEY_PASS = "pass";
+
+    /** 用户指定的固定预设：名称 iCar 03、密码 1~9（123456789，9 位满足 WPA2）。 */
+    public static final String DEFAULT_SSID = "iCar 03";
+    public static final String DEFAULT_PASS = "123456789";
+    private static final String KEY_PRESET_DONE = "preset_v2";
+
+    /** 首次运行把预设写进本机 SharedPreferences；之后用户改过的值不再被覆盖。 */
+    public static void ensurePreset(Context c) {
+        SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        if (!p.getBoolean(KEY_PRESET_DONE, false)) {
+            p.edit().putString(KEY_SSID, DEFAULT_SSID)
+                    .putString(KEY_PASS, DEFAULT_PASS)
+                    .putBoolean(KEY_PRESET_DONE, true).commit();
+            log(c, "PRESET", "已预置热点名称 [" + DEFAULT_SSID + "] / 密码（明文保存）");
+        }
+    }
     // 通过系统「WLAN 热点」设置页读回并缓存的真实信息（反射读不到，走无障碍）
     public static final String KEY_INFO_SSID = "info_ssid";
     public static final String KEY_INFO_SEC = "info_sec";
@@ -561,29 +577,47 @@ public final class HotspotCtl {
             cfg = config(c);
         }
 
-        boolean viaReflection = false;
-        if (!reflectionBlocked) {
+        boolean handled = false;
+
+        // 通道 A2（首选，完全静默）：ConnectivityManager 隐藏 API
+        // 前提：adb shell appops set com.icar03.hotspot WRITE_SETTINGS allow
+        Result sr = silentTurn(c, enable);
+        if (sr.ok) {
+            for (int i = 0; i < 3; i++) {
+                sleep(1000);
+                if (isOn(c) == enable) {
+                    break;
+                }
+            }
+            if (isOn(c) == enable) {
+                handled = true;
+                log(c, op, "通道A2 静默 " + sr.sig + " → [OK] 已" + word + "，全程未打开任何界面");
+            } else {
+                log(c, op, "通道A2 静默调用成功但状态未变化 → 降级其它通道");
+            }
+        } else if (!quiet) {
+            String oneLine = sr.err.replace('\n', ' ');
+            log(c, op, "通道A2 静默不可用："
+                    + oneLine.substring(0, Math.min(140, oneLine.length())) + " → 降级其它通道");
+        }
+
+        // 通道 A：WifiManager 隐藏 API（本机需 NETWORK_STACK 签名权限，通常不可用）
+        if (!handled && !reflectionBlocked) {
             Result r = invokeSetEnabled(c, enable, cfg);
             if (!quiet) {
                 log(c, op, "通道A 反射 " + (r.sig.length() > 0 ? r.sig : "(无可用方法)") + " → "
                         + (r.ok ? "调用成功" : "调用失败"));
-                if (!r.ok) {
-                    String oneLine = r.err.replace('\n', ' ');
-                    log(c, op, "失败原因：" + oneLine.substring(0, Math.min(220, oneLine.length())));
-                }
             }
-            viaReflection = r.ok;
+            handled = r.ok;
             if (!r.ok && (r.err.indexOf("enforce") >= 0 || r.err.indexOf("Permission") >= 0
                     || r.err.indexOf("SecurityException") >= 0)) {
                 reflectionBlocked = true;
-                log(c, op, "通道A 判定为永久不可用：需要签名级 NETWORK_STACK 权限，"
-                        + "以后直接走通道B（无障碍）");
+                log(c, op, "通道A 判定为永久不可用：需要签名级 NETWORK_STACK 权限");
             }
-        } else if (!quiet) {
-            log(c, op, "通道A 已缓存为不可用 → 直接走通道B（无障碍）");
         }
 
-        if (!viaReflection) {
+        // 通道 B（最后兜底）：无障碍点击系统热点开关，会短暂显示设置页
+        if (!handled) {
             if (A11yService.active()) {
                 log(c, op, "通道B 无障碍 → 自动点击系统热点开关（目标：" + word + "）");
                 A11yService.requestToggle(c, enable);
@@ -591,7 +625,6 @@ public final class HotspotCtl {
                 boolean opened = openTetherSettings(c);
                 log(c, op, "通道B 不可用（无障碍未启用）→ 打开热点设置页："
                         + (opened ? "成功（请手动点开关）" : "失败"));
-                log(c, op, "ADB 启用命令见 APP 内「完整诊断」的 A11Y 提示");
             } else {
                 log(c, op, "通道B 不可用：无障碍未启用，无法自动纠正");
             }
@@ -615,6 +648,83 @@ public final class HotspotCtl {
             toast(c, success ? ("热点已" + word) : (word + "失败，详见诊断日志"));
         }
         return success;
+    }
+
+    /* ---------------- 通道 A2：ConnectivityManager 隐藏 API（静默） ---------------- */
+    /*
+     * 车机系统设置 APP（WifiHotspotManager.startWifiAp）正是反射
+     * ConnectivityManager.mService 的 startTethering/stopTethering 来开关热点。
+     * 它的权限要求与 WifiManager.stopSoftAp()（需 NETWORK_STACK）不同，
+     * 若第三方也能调，就可以完全不弹系统设置界面。
+     */
+
+    private static Object connectivityService(Context c) throws Exception {
+        ConnectivityManager cm = (ConnectivityManager) c.getApplicationContext()
+                .getSystemService(Context.CONNECTIVITY_SERVICE);
+        java.lang.reflect.Field f = ConnectivityManager.class.getDeclaredField("mService");
+        f.setAccessible(true);
+        return f.get(cm);
+    }
+
+    /** 只探测方法签名 + 做一次幂等的 stopTethering 调用，验证权限是否被放行。 */
+    public static Result probeConnectivity(Context c) {
+        Result r = new Result();
+        StringBuilder sb = new StringBuilder();
+        try {
+            Object svc = connectivityService(c);
+            if (svc == null) {
+                r.err = "mService 为空";
+                return r;
+            }
+            Class<?> cls = svc.getClass();
+            sb.append("service=").append(cls.getName()).append("; ");
+            for (Method m : cls.getMethods()) {
+                String n = m.getName();
+                if (n.equals("startTethering") || n.equals("stopTethering")) {
+                    sb.append(n).append(sig(m)).append("; ");
+                }
+            }
+            r.sig = sb.toString();
+            Method stop = cls.getMethod("stopTethering", int.class, String.class);
+            stop.setAccessible(true);
+            stop.invoke(svc, Integer.valueOf(0), c.getPackageName());
+            r.ok = true;
+            r.err = "stopTethering 调用成功，未抛权限异常 → 静默通道可能可用";
+        } catch (Throwable t) {
+            r.ok = false;
+            r.err = "探测/调用失败：" + brief(t);
+        }
+        r.tried = sb.toString();
+        return r;
+    }
+
+    /** 通过 ConnectivityManager 隐藏 API 静默开关热点，不打开任何界面。 */
+    public static Result silentTurn(Context c, boolean enable) {
+        Result r = new Result();
+        try {
+            Object svc = connectivityService(c);
+            if (svc == null) {
+                r.err = "mService 为空";
+                return r;
+            }
+            Class<?> cls = svc.getClass();
+            if (enable) {
+                Method m = cls.getMethod("startTethering", int.class,
+                        android.os.ResultReceiver.class, boolean.class, String.class);
+                r.sig = "startTethering(int,ResultReceiver,boolean,String)";
+                m.setAccessible(true);
+                m.invoke(svc, Integer.valueOf(0), null, Boolean.FALSE, c.getPackageName());
+            } else {
+                Method m = cls.getMethod("stopTethering", int.class, String.class);
+                r.sig = "stopTethering(int,String)";
+                m.setAccessible(true);
+                m.invoke(svc, Integer.valueOf(0), c.getPackageName());
+            }
+            r.ok = true;
+        } catch (Throwable t) {
+            r.err = brief(t);
+        }
+        return r;
     }
 
     /* ---------------- 兜底 / 其它通道探测 ---------------- */

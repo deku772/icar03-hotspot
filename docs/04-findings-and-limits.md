@@ -120,6 +120,9 @@ Unknown command: set-component-enabled-setting
 - [x] 创建公开仓库 `deku772/icar03-hotspot`
 - [x] 修复 v0.4 冷启动漏关：失败退避重试 + 开机一次性自检 + 守护服务达标才退出（v0.5），真机复现失败后自动恢复
 - [x] 事件驱动重复触发的节流（`autoCorrectBusy` 保证同一时刻只有一条纠正链）
+- [x] v0.7 完全静默开关热点：`ConnectivityManager.stopTethering/startTethering` + 一次 `WRITE_SETTINGS` AppOp 授权；事件驱动自动关闭也变为零界面
+- [x] v0.8 精简界面：热点图标、开/关按钮置顶、密码明文、内置预设 `iCar 03` / `123456789`、选择跨重启记住
+- [x] 固定名称密码实测生效：`setui` 写入后 hostapd 的 SSID 从随机值 `ee9826955ef6` 变为 `iCar 03` / `iCar03-AP`
 
 ## 未完成 / TODO
 
