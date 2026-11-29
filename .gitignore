@@ -31,3 +31,6 @@ a11y_backup.txt
 Thumbs.db
 __pycache__/
 *.pyc
+
+# 本地 release 正文草稿
+.release-*.md
