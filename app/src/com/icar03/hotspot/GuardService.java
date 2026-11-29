@@ -84,6 +84,12 @@ public class GuardService extends Service {
         }
         boolean on = HotspotCtl.isOn(this);
         boolean want = mode.equals("on");
+        if (want && HotspotCtl.hasForceCredentials(this)) {
+            HotspotCtl.log(this, "GUARD", "检测到开机重置标记 → 重新固定名称/密码并拉起热点");
+            boolean ok = HotspotCtl.turn(this, true, true);
+            HotspotCtl.log(this, "GUARD", "开机固定结果 = " + (ok ? "[OK]" : "[FAIL] 详见日志"));
+            return;
+        }
         // 无障碍已连接时由系统广播事件驱动；但只有「状态确实达标」才退出。
         // 开机瞬间点击失败时不能提前退出，否则会像 v0.4 那样彻底漏掉。
         if (A11yService.active()) {
@@ -109,27 +115,6 @@ public class GuardService extends Service {
             HotspotCtl.log(this, "GUARD", "巡检正常：热点=" + (on ? "开" : "关") + "，与目标一致");
         }
 
-        if (want && on) {
-            SharedPreferences p = getSharedPreferences(HotspotCtl.PREFS, Context.MODE_PRIVATE);
-            String wantSsid = p.getString(HotspotCtl.KEY_SSID, "");
-            if (wantSsid.length() > 0) {
-                WifiConfiguration cfg = HotspotCtl.config(this);
-                String cur = "";
-                if (cfg != null && cfg.SSID != null) {
-                    cur = cfg.SSID.replace("\"", "");
-                }
-                if (!cur.equals(wantSsid)) {
-                    HotspotCtl.log(this, "GUARD", "热点名称被系统改回 [" + cur + "] → 重写为 [" + wantSsid + "]");
-                    HotspotCtl.Result r = HotspotCtl.applyConfig(this, wantSsid,
-                            p.getString(HotspotCtl.KEY_PASS, ""));
-                    HotspotCtl.log(this, "GUARD", "重写配置 = " + (r.ok ? "成功" : "失败 " + r.err));
-                    if (r.ok) {
-                        HotspotCtl.turn(this, false, true);
-                        HotspotCtl.turn(this, true, true);
-                    }
-                }
-            }
-        }
     }
 
     private void foregroundNotify() {

@@ -134,12 +134,45 @@ public class CmdReceiver extends BroadcastReceiver {
                     + " → " + (ok ? "[OK] 静默生效" : "[FAIL] 未生效"));
             result(c, cmd, ok, ok ? "静默" + (want ? "开启" : "关闭") + "成功"
                     : (r.ok ? "调用成功但状态未变化" : "调用失败：" + r.err));
+        } else if (cmd.equals("root-open") || cmd.equals("root-locked")) {
+            boolean open = cmd.equals("root-open");
+            RootSh.Out o = RootCtl.apply(open ? RootCtl.OPEN : RootCtl.LOCKED);
+            RootCtl.Status st = RootCtl.status();
+            boolean ok = o.linked && st.linked && st.locked == !open;
+            if (ok) {
+                RootCtl.setState(c, open ? RootCtl.OPEN : RootCtl.LOCKED);
+            }
+            result(c, cmd, ok, "root 通道 = " + st.text()
+                    + " | 外部 IPv4=" + st.ext4 + " IPv6=" + st.ext6
+                    + (ok ? "" : " | " + o.brief()));
+        } else if (cmd.equals("root-status")) {
+            RootCtl.Status st = RootCtl.status();
+            result(c, cmd, st.linked, "root 通道 = " + st.text()
+                    + " | 外部 IPv4=" + st.ext4 + " IPv6=" + st.ext6
+                    + " | 存档 = " + RootCtl.state(c));
+        } else if (cmd.equals("root-raw")) {
+            RootCtl.Status st = RootCtl.status();
+            HotspotCtl.log(c, "ROOT", "raw: " + st.raw.replace("\n", " ⏎ "));
+            result(c, cmd, st.linked, "raw 已写入日志");
+        } else if (cmd.equals("voice-on") || cmd.equals("voice-off")) {
+            boolean on = cmd.equals("voice-on");
+            RootSh.Out o = on ? VoiceCtl.enable() : VoiceCtl.disable();
+            VoiceCtl.State st = VoiceCtl.status();
+            boolean ok = on ? st.noneDisabled() : st.allDisabled();
+            result(c, cmd, ok, "语音 = " + st.text()
+                    + (o.linked ? "" : " | 通道不通：" + o.brief()));
+        } else if (cmd.equals("voice-status")) {
+            VoiceCtl.State st = VoiceCtl.status();
+            result(c, cmd, st.linked, "语音 = " + st.text()
+                    + " | 停用包数 = " + st.disabled);
         } else if (cmd.equals("clear")) {
             HotspotCtl.clearLog();
             result(c, cmd, true, "日志已清空");
         } else {
             result(c, cmd, false, "未知命令。可用：off | on | status | diag | a11y | "
-                    + "guard-off | guard-on | guard-none | carlink-on | carlink-off | set | clear");
+                    + "guard-off | guard-on | guard-none | carlink-on | carlink-off | set | "
+                    + "root-open | root-locked | root-status | voice-on | voice-off | "
+                    + "voice-status | clear");
         }
     }
 

@@ -15,9 +15,22 @@ public class BootReceiver extends BroadcastReceiver {
         String action = intent == null ? "" : String.valueOf(intent.getAction());
         String mode = HotspotCtl.mode(c);
         HotspotCtl.log(c, "BOOT", "收到 " + action + "，守护模式 = " + mode);
+
+        // iptables 规则不写盘，开机必须重放：外部封堵 + 用户选的 root 档位。
+        // 这段和热点模式无关，独立线程跑，不能放在下面的 early-return 之后。
+        final Context app = c.getApplicationContext();
+        new Thread(new Runnable() {
+            public void run() {
+                RootCtl.applyWithRetry(app, 180000L);
+            }
+        }, "icar03-boot-root").start();
+
         if (mode.equals("none")) {
             return;
         }
+        // 车机每次启动都会随机化热点名称/密码，开机后必须重写回预设值
+        HotspotCtl.setForceCredentials(c, true);
+        HotspotCtl.log(c, "BOOT", "已标记：开机后重新固定热点名称/密码");
         Intent s = new Intent(c, GuardService.class);
         boolean started = false;
         try {

@@ -9,7 +9,7 @@
 3. 用户希望永久开启 / 永久关闭热点，并记忆热点名称与密码；
 4. 自动关闭热点时**不要弹出系统设置界面**、热点名称密码能固定。
 
-> 当前状态：**APP v0.9（应用图标 + 精简界面 + 开/关按钮置顶 + 明文预设 + 完全静默关闭）**。系统设置的 7 个 DEX 已全部反汇编，确认「车机上根本不存在开机自启热点的用户开关」，并定位到开机广播拉起热点的调用链；但 **无 root / 无系统签名时无法从系统侧真正禁用**，工程上采用事件驱动兜底。详见 [`docs/02-boot-hotspot-re.md`](docs/02-boot-hotspot-re.md)。
+> 当前状态：**APP v1.0（应用图标 + 精简界面 + 开/关按钮置顶 + 明文预设 + 完全静默关闭 + 打开系统热点设置按钮）**。v1.0 与 MiAuto 首页的同名按钮成对配套，供 ROM 差异导致静默通道失效时手动兜底。系统设置的 7 个 DEX 已全部反汇编，确认「车机上根本不存在开机自启热点的用户开关」，并定位到开机广播拉起热点的调用链；但 **无 root / 无系统签名时无法从系统侧真正禁用**，工程上采用事件驱动兜底。详见 [`docs/02-boot-hotspot-re.md`](docs/02-boot-hotspot-re.md)。
 
 ---
 
@@ -256,6 +256,96 @@ A11Y 的"请求通过系统开关"记录停在 22:18（v0.5 时代），22:39 �
 **关闭走静默通道，屏幕上不会出现任何界面**。界面每 2 秒刷新一次文字，仅 UI，不是控制轮询。
 
 > 按钮原本放在底部会被车机窗口挤出首屏，v0.8 提到顶部后不再需要滚动。
+
+## v1.4：侧栏加入「语音」与「Root」
+
+root 拿到之后，两件日常操作可以并进这个 APP：停/开腾讯语音引擎、开/关 root 通道。
+侧栏从单页变成三页，视觉规范不变（`#EBF3F3F3` 侧栏 / `#4DA4A6BD` 卡片 / `#5C66BF` 主色）。
+
+```
+热点控制   开/关热点（原 v1.3 逻辑不变）
+语音唤醒   关闭语音 / 开启语音
+Root 权限  关闭 root / 开启 root
+```
+
+### 语音：pm disable-user 才是唯一有效手段
+
+两个包都是 `PERSISTENT`，`kill -9` 会被 AMS 立刻拉起，进程名永远在。
+
+```bash
+pm disable-user --user 0 com.tencent.supercar
+pm disable-user --user 0 com.tencent.supercaragent
+am force-stop  --user 0 com.tencent.supercar
+am force-stop  --user 0 com.tencent.supercaragent
+```
+
+状态由 PackageManager 持久化（`enabled=3`），重启后仍然停用。
+注意：**正在跑的进程杀不掉**，`am force-stop` 对 PERSISTENT 包无效（实测 PID 不变），
+内存要等下次上电才彻底释放（453 MB → 68 MB，约省 385 MB）。APP 里的文案按这个事实写。
+
+### Root：两档 + 始终封外网
+
+root 入口是厂商 `mount_nfs.sh` 拉起的 `busybox telnetd`（`[::]:23`，无认证、直接 root）。
+`/vendor` 与 `/system` 块层只读，删不掉这个服务，只能用防火墙决定谁能连。
+
+| 档位 | INPUT 外部封堵 | OUTPUT owner 规则 | 谁能连 127.0.0.1:23 |
+|---|---|---|---|
+| 开启 root | `! -i lo dport 23` DROP (v4+v6) | 无 | 本机所有进程 + adb forward |
+| 关闭 root | 同上 | `-m owner ! --uid-owner <本APP uid> -j REJECT` | 只有本 APP（uid 10066） |
+
+两档都封死局域网/蜂窝侧 23 端口；差别只在回环内的准入。
+本 APP 的 uid 由 `Process.myUid()` 取，安装后不变（同包同名同签名），所以豁免始终有效。
+
+规则不写盘，`BootReceiver` 在 `BOOT_COMPLETED` 后探测通道（telnetd 由 `late_start` 拉起，
+可能晚于广播）再重放，实测重启后第 1 次就连上并落好规则。
+
+### 实现要点：App 侧不需要 su 二进制
+
+`RootSh.java` 直接开 Socket 连 `127.0.0.1:23`，用两个随机标记包住命令输出：
+
+```
+export PATH=/system/bin:/vendor/bin:/oemdata/xbin
+echo SUXB<rnd>
+<cmd>
+echo RC=$?
+echo SUXE<rnd>
+exit
+```
+
+telnetd 会把上行输入回显一遍，标记因此出现 4 次；取 `lastIndexOf` 正好落在输出区，
+天然跳过回显。IAC（0xff）协商字节必须剥掉（`WILL/WONT/DO/DONT + option`、`SB...SE`），
+否则标记串被撕碎。`RC=$?` 给出退出码，供上层判定成功与否。
+
+命令超时默认 15 s —— `pm` 首次调用要拉起 `app_process`，实测能拖到 10 s 以上，8 s 会截断。
+
+### 踩过的坑（实测）
+
+- `iptables -L <chain> | grep -q REJECT` 判定状态不可靠，改成 `iptables -S <chain>` 取规则原文、
+  在 Java 侧判 `-j REJECT`。
+- `am broadcast -a com.icar03.hotspot.CMD`（隐式）在本 ROM 上不投递，必须显式指定组件：
+  `am broadcast -n com.icar03.hotspot/.CmdReceiver -a com.icar03.hotspot.CMD --es cmd ...`
+- 新装 APK 处于 `stopped=true`，先 `am start` 打开一次，否则清单里的 receiver 收不到广播。
+
+### 自救通道（重要）
+
+「关闭 root」后 `adb shell /oemdata/xbin/su` 会被 REJECT，这是设计如此。恢复方式：
+
+```bash
+# 1) 本 APP 自己（uid 豁免）
+adb shell am broadcast -n com.icar03.hotspot/.CmdReceiver \
+  -a com.icar03.hotspot.CMD --es cmd root-open
+# 2) 打开 APP → Root 权限 → 开启 root
+# 3) 重启车机（iptables 不持久，但存档会重放，所以这条只在 APP 已被卸载时才有意义）
+```
+
+### 开发期命令
+
+```bash
+adb shell am broadcast -n com.icar03.hotspot/.CmdReceiver \
+  -a com.icar03.hotspot.CMD --es cmd <cmd>
+# root-open | root-locked | root-status | root-raw
+# voice-on | voice-off | voice-status
+```
 
 ## 目录
 

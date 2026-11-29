@@ -24,27 +24,24 @@ res/xml/a11y_config.xml
 | --- | --- |
 | JDK 17 | `javac` / `java` / `jarsigner` / `keytool` |
 | `android.jar` | 供 `aapt2 -I`，必须包含 framework `resources.arsc` |
-| `android28.jar` | Robolectric `org.robolectric:android-all:9-robolectric-4913185-2`，供 `javac` 编译隐藏 API |
-| `aapt2.exe` | Android SDK build-tools |
-| `dx.jar` | 由 build-tools `lib/dx.jar` 取得 |
-| Python 3 | 用于 class 版本补丁与 APK 组装 |
+| `aapt2.exe` / `d8.jar` | Android SDK build-tools（新版用 D8 取代旧 `dx.jar`） |
+| `android.jar` | SDK platform（同时供 aapt2 `-I` 与 javac；隐藏 API 全走反射，公开 stub 足够） |
+| Python 3 | 用于 APK 重新组装 |
 
-> 为什么用两个 android.jar：aapt2 需要带 framework 资源的 jar，javac 需要 API 28 完整类（旧 stub 缺
-> `WPA2_PSK`、`FLAG_REPORT_VIEW_IDS`、`findAccessibilityNodeInfosByViewId` 等）。
+> v1.0 起构建链已现代化：不再需要 roboletric `android28.jar`，也不再对 class 做 major 版本降级。
+> D8 只接受归档输入，脚本先把 `.class` 打成 jar 再转 dex，并用 `--lib android.jar` 完成 desugar。
 
 ## 构建
 
-编辑 `build.sh` 顶部变量以匹配本机：
+`build.sh` 顶部路径已改为「环境变量优先 + 本机默认值」，通常无需编辑：
 
 ```bash
-ROOT="C:/path/to/your/workspace"
-BT="$ROOT/build-tool"
-APP="$ROOT/app"          # 本目录
-JDK="$BT/jdk/jdk-17.0.21+9/bin"
-AAPT2="$BT/aapt2dir/aapt2.exe"
-ANDROID_JAR="$BT/android.jar"
-JAVAC_JAR="$BT/android28.jar"
-APK="$APP/iCar03-HotspotControl-v0.9.apk"   # 改这里指定版本号
+# 默认值（可按本机覆盖）
+JDK_BIN=/d/Java/jdk-17.0.2/bin
+AAPT2=/d/Android/build-tools/35.0.0/aapt2.exe
+D8_JAR=/d/Android/build-tools/35.0.0/lib/d8.jar
+ANDROID_JAR=/d/Android/platforms/android-34/android.jar
+HOTSPOT_APK=../iCar03-HotspotControl-v1.0.apk
 ```
 
 然后：
@@ -77,7 +74,7 @@ cd app
 
 ```bash
 adb connect 10.181.20.197:5555
-adb install -r iCar03-HotspotControl-v0.9.apk
+adb install -r iCar03-HotspotControl-v1.0.apk
 ```
 
 或直接 `../scripts/icar03_app.sh install`，它会同时重新绑定无障碍服务并备份原有服务列表。

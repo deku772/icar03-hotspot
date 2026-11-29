@@ -4,6 +4,7 @@
 *.keystore
 *.jks
 out/
+build-out/
 build/
 *.dex
 *.odex

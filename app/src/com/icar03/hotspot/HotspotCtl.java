@@ -33,6 +33,8 @@ public final class HotspotCtl {
     public static final String KEY_MODE = "mode";   // none | off | on
     public static final String KEY_SSID = "ssid";
     public static final String KEY_PASS = "pass";
+    /** 开机后车机把热点名称/密码随机化，置位后强制重写一次。 */
+    public static final String KEY_FORCE_CREDS = "force_creds";
 
     /** 用户指定的固定预设：名称 iCar 03、密码 1~9（123456789，9 位满足 WPA2）。 */
     public static final String DEFAULT_SSID = "iCar 03";
@@ -299,7 +301,8 @@ public final class HotspotCtl {
             }
         }
         int st = apState(c);
-        return st == 13 || st == 12;
+        // 12 = ENABLING，仍在启动中，不能算“已开启”
+        return st == 13;
     }
 
     public static WifiConfiguration config(Context c) {
@@ -317,6 +320,7 @@ public final class HotspotCtl {
         }
         return null;
     }
+
 
     /** 诊断用：把读取热点配置失败的真实原因暴露出来。 */
     public static String configDebug(Context c) {
@@ -547,15 +551,22 @@ public final class HotspotCtl {
     /**
      * 开启/关闭热点。返回是否达到目标状态。
      * quiet=true 用于守护轮询，不刷屏、不弹 Toast。
+     *
+     * 本机实测（S56_HQX / Android 9）AP 与 STA 可同时工作（wlan0 连 5GHz + wlan1 发 5GHz AP），
+     * 所以不再断开 Wi-Fi。开启失败多数是系统热点残留在“半启动/启动失败”状态，
+     * 处理办法：先 stop 清残状态，再 start，失败则重试，最后才走无障碍兜底。
      */
-    public static boolean turn(Context c, boolean enable, boolean quiet) {
+    /** 串行化：GuardService 与手动命令可能同时触发，避免两个 UI 写入/开关互相踩踏。 */
+    public static synchronized boolean turn(Context c, boolean enable, boolean quiet) {
         String op = enable ? "ON" : "OFF";
         String word = enable ? "开启" : "关闭";
         if (!quiet) {
             log(c, op, "==== 开始" + word + "热点 ====");
-            log(c, op, "操作前状态：" + (isOn(c) ? "开启" : "关闭"));
+            log(c, op, "操作前状态：" + (isOn(c) ? "开启" : "关闭")
+                    + "（AP state=" + apState(c) + "）");
         }
-        if (isOn(c) == enable) {
+        boolean forceCreds = enable && hasForceCredentials(c);
+        if (isOn(c) == enable && !(apState(c) == 12) && !forceCreds) {
             if (!quiet) {
                 log(c, op, "已处于目标状态，无需操作 → [OK]");
             }
@@ -566,24 +577,39 @@ public final class HotspotCtl {
         if (enable) {
             SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
             String ssid = p.getString(KEY_SSID, "");
-            if (ssid.length() > 0) {
-                Result cr = applyConfig(c, ssid, p.getString(KEY_PASS, ""));
-                if (!quiet) {
-                    log(c, "CONF", "反射写入名称/密码 " + cr.sig + " → "
-                            + (cr.ok ? "成功" : "失败（本机需签名权限，名称密码请走「界面改名」）")
-                            + (cr.err.length() > 0 ? "｜" + cr.err : ""));
-                }
-            }
             cfg = config(c);
+            // 清掉上一次失败留下的半启动状态；同时也让「改名称」不会触发系统重启热点
+            silentTurn(c, false);
+            sleep(1200);
+            if (ssid.length() > 0) {
+                if (A11yService.active()) {
+                    applyPresetCredentials(c);
+                } else {
+                    Result cr = applyConfig(c, ssid, p.getString(KEY_PASS, ""));
+                    log(c, "CONF", "无障碍未连接，尝试反射写入 " + cr.sig + " → "
+                            + (cr.ok ? "成功" : "失败（本机需签名权限）"));
+                }
+                sleep(500);
+            }
         }
 
         boolean handled = false;
 
         // 通道 A2（首选，完全静默）：ConnectivityManager 隐藏 API
         // 前提：adb shell appops set com.icar03.hotspot WRITE_SETTINGS allow
-        Result sr = silentTurn(c, enable);
-        if (sr.ok) {
-            for (int i = 0; i < 3; i++) {
+        int attempts = enable ? 3 : 1;
+        for (int i = 0; i < attempts && !handled; i++) {
+            Result sr = silentTurn(c, enable);
+            if (!sr.ok) {
+                if (!quiet) {
+                    String oneLine = sr.err.replace('\n', ' ');
+                    log(c, op, "通道A2 静默不可用："
+                            + oneLine.substring(0, Math.min(140, oneLine.length())) + " → 降级其它通道");
+                }
+                break;
+            }
+            int wait = enable ? 7 : 5;
+            for (int j = 0; j < wait; j++) {
                 sleep(1000);
                 if (isOn(c) == enable) {
                     break;
@@ -593,12 +619,13 @@ public final class HotspotCtl {
                 handled = true;
                 log(c, op, "通道A2 静默 " + sr.sig + " → [OK] 已" + word + "，全程未打开任何界面");
             } else {
-                log(c, op, "通道A2 静默调用成功但状态未变化 → 降级其它通道");
+                log(c, op, "通道A2 第 " + (i + 1) + " 次调用成功但状态未变化（AP state="
+                        + apState(c) + "）" + (i + 1 < attempts ? "，清理后重试" : " → 降级其它通道"));
+                if (enable && i + 1 < attempts) {
+                    silentTurn(c, false);
+                    sleep(1500);
+                }
             }
-        } else if (!quiet) {
-            String oneLine = sr.err.replace('\n', ' ');
-            log(c, op, "通道A2 静默不可用："
-                    + oneLine.substring(0, Math.min(140, oneLine.length())) + " → 降级其它通道");
         }
 
         // 通道 A：WifiManager 隐藏 API（本机需 NETWORK_STACK 签名权限，通常不可用）
@@ -617,6 +644,18 @@ public final class HotspotCtl {
         }
 
         // 通道 B（最后兜底）：无障碍点击系统热点开关，会短暂显示设置页
+        // 若系统正在启动（state=12），先等它自己完成，避免又把开关点回去
+        if (!handled && enable && apState(c) == 12) {
+            log(c, op, "系统热点正在启动（state=12），先等待其完成");
+            for (int i = 0; i < 6; i++) {
+                sleep(1000);
+                if (isOn(c)) {
+                    handled = true;
+                    log(c, op, "等待后热点已开启 → [OK]");
+                    break;
+                }
+            }
+        }
         if (!handled) {
             if (A11yService.active()) {
                 log(c, op, "通道B 无障碍 → 自动点击系统热点开关（目标：" + word + "）");
@@ -630,8 +669,8 @@ public final class HotspotCtl {
             }
         }
 
-        // 最多等 8 秒（守护 quiet 模式等 4 秒），轮询最终状态，给出真实结论
-        int maxWait = quiet ? 4 : 8;
+        // 最多等 10 秒（守护 quiet 模式等 4 秒），轮询最终状态，给出真实结论
+        int maxWait = quiet ? 4 : 10;
         for (int i = 0; i < maxWait; i++) {
             sleep(1000);
             if (isOn(c) == enable) {
@@ -642,7 +681,15 @@ public final class HotspotCtl {
         boolean success = (after == enable);
         if (!quiet || !success) {
             log(c, op, "最终验证：热点 = " + (after ? "开启" : "关闭")
-                    + " → 结论：" + (success ? "[OK] 成功" + word : "[FAIL] 未能" + word));
+                    + "（AP state=" + apState(c) + "） → 结论：" + (success ? "[OK] 成功" + word : "[FAIL] 未能" + word));
+        }
+        if (success && enable) {
+            setForceCredentials(c, false);
+            SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String fixed = p.getString(KEY_SSID, "");
+            if (fixed.length() > 0 && !quiet) {
+                log(c, "CONF", "本次热点名称应为「" + fixed + "」；若手机搜到的是随机名，说明 UI 写入被系统覆盖");
+            }
         }
         if (!quiet) {
             toast(c, success ? ("热点已" + word) : (word + "失败，详见诊断日志"));
@@ -879,6 +926,46 @@ public final class HotspotCtl {
 
     public static String mode(Context c) {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_MODE, "none");
+    }
+
+    public static void setForceCredentials(Context c, boolean force) {
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(KEY_FORCE_CREDS, force).commit();
+    }
+
+    public static boolean hasForceCredentials(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_FORCE_CREDS, false);
+    }
+
+    /**
+     * 通过系统「WLAN 热点」设置界面把预设名称/密码写进车机。
+     * 反射 setWifiApConfiguration 需要 NETWORK_STACK 签名权限，本机必然失败，
+     * 无障碍 UI 是唯一可行通道（约 6 秒，会短暂显示系统设置页）。
+     */
+    public static boolean applyPresetCredentials(Context c) {
+        SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String ssid = p.getString(KEY_SSID, "");
+        String pass = p.getString(KEY_PASS, "");
+        if (ssid.length() == 0) {
+            return false;
+        }
+        for (int i = 0; i < 20 && !A11yService.active(); i++) {
+            sleep(500);
+        }
+        if (!A11yService.active()) {
+            log(c, "CONF", "无障碍未连接，无法固定名称/密码（请开启「iCar03 热点控制」无障碍服务）");
+            return false;
+        }
+        log(c, "CONF", "正在通过系统热点页把名称/密码固定为「" + ssid + "」…");
+        if (!A11yService.setCredentialsViaUi(c, ssid, pass)) {
+            log(c, "CONF", "启动界面写入失败");
+            return false;
+        }
+        boolean ok = A11yService.awaitSetCredentials(16000);
+        log(c, "CONF", ok ? "已固定：热点名称 = " + ssid + "，密码 " + pass.length() + " 位"
+                : "固定失败（超时或控件未找到），本次沿用车机默认名称");
+        return ok;
     }
 
     public static void setCredentials(Context c, String ssid, String pass) {

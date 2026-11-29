@@ -199,12 +199,34 @@ public class A11yService extends AccessibilityService {
         return true;
     }
 
+    private static final Object SET_LOCK = new Object();
+    private static boolean setDone = false;
+    private static boolean setOk = false;
+
+    /** 等待 setCredentialsViaUi 的界面写入结束（超时返回 false）。 */
+    public static boolean awaitSetCredentials(long timeoutMs) {
+        long end = System.currentTimeMillis() + timeoutMs;
+        synchronized (SET_LOCK) {
+            while (!setDone && System.currentTimeMillis() < end) {
+                try {
+                    SET_LOCK.wait(500);
+                } catch (InterruptedException ignored) {
+                }
+            }
+            return setDone && setOk;
+        }
+    }
+
     /** 通过系统设置界面写入热点名称/密码（反射需要签名权限，只能走 UI）。 */
     public static boolean setCredentialsViaUi(Context c, String ssid, String pass) {
         final A11yService s = self;
         if (s == null) {
             HotspotCtl.log(c, "SETUI", "失败：无障碍未连接");
             return false;
+        }
+        synchronized (SET_LOCK) {
+            setDone = false;
+            setOk = false;
         }
         s.setSsid = ssid;
         s.setPass = pass;
@@ -777,6 +799,11 @@ public class A11yService extends AccessibilityService {
     private void finishSet(boolean ok, String msg) {
         HotspotCtl.setCredentials(this, setSsid == null ? "" : setSsid,
                 setPass == null ? "" : setPass);
+        synchronized (SET_LOCK) {
+            setDone = true;
+            setOk = ok;
+            SET_LOCK.notifyAll();
+        }
         HotspotCtl.log(this, "SETUI", (ok ? "[OK] " : "[FAIL] ") + msg);
         HotspotCtl.writeResult(this, "setui", ok, msg);
         if (weOpenedSettings) {
