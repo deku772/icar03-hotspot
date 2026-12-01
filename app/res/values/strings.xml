@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">iCar03 热点控制</string>
+    <string name="app_name">ICAR03 工具箱</string>
     <string name="a11y_desc">监听 CarLink 启动并自动关闭车机热点；当反射通道被系统拒绝时，代替用户点击系统热点开关。所有操作都会写入日志供开发期反馈。</string>
     <string name="a11y_summary">CarLink 启动关热点 / 系统开关兜底</string>
 </resources>
