@@ -120,6 +120,16 @@ v0.5 改为（全部由事件 / 失败触发，**不是定时轮询**）：
 | `on` | 热点被关掉就立刻重开（永久开启） |
 | `none` | 恢复系统默认 |
 
+### v1.6：本次手动覆盖（仅当前一次上电）
+
+独立的 `KEY_MANUAL_ONCE = "manual_once"` 与上述 `KEY_MODE` 分开保存：
+
+- 点「本次关闭 / 本次开启」先置位并停止 `GuardService`，再串行执行 `turn()`；不会改写原上电策略。
+- 标记置位期间，热点状态广播、失败退避重试、开机自检和守护巡检均不自动改回热点状态。
+- 标记跨 APP 进程回收保留；真实重新上电由 `BootReceiver` 清除并恢复 `KEY_MODE`。`MY_PACKAGE_REPLACED` 覆盖安装不清除。
+- 再次点选任一永久策略或恢复系统默认时，`setMode()` 同事务清除手动标记并立即恢复守护。
+- ADB 对应命令为 `once-off` / `once-on`；旧的 `off` / `on` 仍只执行原始开关，不暂停守护。
+
 另有独立开关 `KEY_CARLINK = "auto_off_on_carlink"`：检测到 `com.syncore.carlink` 窗口启动时自动关热点。
 
 ## v0.8：精简界面
@@ -171,7 +181,8 @@ adb shell am broadcast -n com.icar03.hotspot/.CmdReceiver \
 
 | cmd | 作用 |
 | --- | --- |
-| `off` / `on` | 单次关 / 开热点 |
+| `off` / `on` | 原始单次关 / 开热点，不暂停守护 |
+| `once-off` / `once-on` | 仅本次关 / 开，暂停自动保持，下次上电恢复原策略 |
 | `status` / `diag` | 状态 / 完整诊断 |
 | `a11y` | 无障碍连接状态 |
 | `read` | 从系统页读回热点信息并预填 |

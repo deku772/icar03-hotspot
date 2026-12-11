@@ -54,6 +54,10 @@ public class A11yService extends AccessibilityService {
 
     /** 事件驱动入口：同一时刻只跑一条纠正链。 */
     private static void startAutoCorrect(final Context c, final int attempt) {
+        if (HotspotCtl.isManualOnce(c)) {
+            HotspotCtl.log(c, "AUTO", "本次手动已接管，忽略自动关闭请求");
+            return;
+        }
         if (autoCorrectBusy) {
             return;
         }
@@ -67,6 +71,11 @@ public class A11yService extends AccessibilityService {
 
     private static void autoCorrect(final Context c, final int attempt) {
         try {
+            if (HotspotCtl.isManualOnce(c)) {
+                HotspotCtl.log(c, "AUTO", "本次手动已接管，停止自动纠正链");
+                autoCorrectBusy = false;
+                return;
+            }
             if (!"off".equals(HotspotCtl.mode(c)) || (attempt > 0 && !HotspotCtl.isOn(c))) {
                 HotspotCtl.log(c, "AUTO", "状态已符合目标（热点已关或模式已改），停止纠正链");
                 autoCorrectBusy = false;
@@ -82,6 +91,11 @@ public class A11yService extends AccessibilityService {
                     + (ok ? "[OK] 已关闭" : "[FAIL] 未能关闭，详见通道日志"));
             HotspotCtl.writeResult(c, "auto-off", ok,
                     ok ? "开机自启热点已被事件驱动关闭" : "开机自启热点关闭失败");
+            if (HotspotCtl.isManualOnce(c)) {
+                HotspotCtl.log(c, "AUTO", "操作期间用户选择了本次手动，停止后续自动重试");
+                autoCorrectBusy = false;
+                return;
+            }
             if (ok) {
                 lastAutoCorrect = SystemClock.elapsedRealtime();
                 autoCorrectBusy = false;
@@ -118,8 +132,10 @@ public class A11yService extends AccessibilityService {
             public void run() {
                 HotspotCtl.log(c, "BOOT", "开机自检：模式=" + HotspotCtl.mode(c)
                         + " 热点=" + (HotspotCtl.isOn(c) ? "开" : "关")
+                        + " 本次手动=" + HotspotCtl.isManualOnce(c)
                         + " 无障碍=" + (active() ? "已连接" : "未连接"));
-                if ("off".equals(HotspotCtl.mode(c)) && HotspotCtl.isOn(c) && !autoCorrectBusy) {
+                if (!HotspotCtl.isManualOnce(c) && "off".equals(HotspotCtl.mode(c))
+                        && HotspotCtl.isOn(c) && !autoCorrectBusy) {
                     HotspotCtl.log(c, "BOOT", "开机自检发现热点仍开着 → 补触发一次纠正链");
                     startAutoCorrect(c, 0);
                 }
@@ -287,7 +303,12 @@ public class A11yService extends AccessibilityService {
                 int st = in == null ? -1 : in.getIntExtra("wifi_state", -1);
                 final String mode = HotspotCtl.mode(c);
                 HotspotCtl.log(c, "APSTATE", "收到 " + act + " wifi_state=" + st
-                        + " 实际热点=" + (HotspotCtl.isOn(c) ? "开" : "关") + " 模式=" + mode);
+                        + " 实际热点=" + (HotspotCtl.isOn(c) ? "开" : "关") + " 模式=" + mode
+                        + " 本次手动=" + HotspotCtl.isManualOnce(c));
+                if (HotspotCtl.isManualOnce(c)) {
+                    HotspotCtl.log(c, "APSTATE", "本次手动生效中，不自动改回上电策略");
+                    return;
+                }
                 if (!"off".equals(mode) || !HotspotCtl.isOn(c)) {
                     return;
                 }

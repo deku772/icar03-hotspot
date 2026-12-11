@@ -45,13 +45,20 @@ public class CmdReceiver extends BroadcastReceiver {
             result(c, cmd, ok, ok ? "热点已开启"
                     : "反射开启失败" + (A11yService.active() ? "，已自动转无障碍兜底（稍后看 A11Y 日志）"
                             : "，无障碍未启用（见 A11Y 提示）"));
+        } else if (cmd.equals("once-off") || cmd.equals("once-on")) {
+            boolean want = cmd.equals("once-on");
+            boolean ok = HotspotCtl.turnOnce(c, want, false);
+            result(c, cmd, ok, (ok ? "本次已" + (want ? "开启" : "关闭") : "本次操作未生效")
+                    + "；上电策略保持为 " + HotspotCtl.mode(c) + "，下次上电恢复");
         } else if (cmd.equals("status")) {
             String s = HotspotCtl.statusText(c);
             String[] ls = s.split("\n");
             for (int i = 0; i < ls.length; i++) {
                 HotspotCtl.log(c, "STATE", ls[i]);
             }
-            result(c, cmd, true, HotspotCtl.isOn(c) ? "热点当前开启" : "热点当前关闭");
+            result(c, cmd, true, (HotspotCtl.isOn(c) ? "热点当前开启" : "热点当前关闭")
+                    + " | 上电策略=" + HotspotCtl.mode(c)
+                    + " | 本次手动=" + HotspotCtl.isManualOnce(c));
         } else if (cmd.equals("diag")) {
             HotspotCtl.diagnose(c);
             result(c, cmd, true, "诊断完成");
@@ -169,7 +176,7 @@ public class CmdReceiver extends BroadcastReceiver {
             HotspotCtl.clearLog();
             result(c, cmd, true, "日志已清空");
         } else {
-            result(c, cmd, false, "未知命令。可用：off | on | status | diag | a11y | "
+            result(c, cmd, false, "未知命令。可用：off | on | once-off | once-on | status | diag | a11y | "
                     + "guard-off | guard-on | guard-none | carlink-on | carlink-off | set | "
                     + "root-open | root-locked | root-status | voice-on | voice-off | "
                     + "voice-status | clear");

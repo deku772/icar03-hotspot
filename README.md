@@ -9,7 +9,9 @@
 3. 用户希望永久开启 / 永久关闭热点，并记忆热点名称与密码；
 4. 自动关闭热点时**不要弹出系统设置界面**、热点名称密码能固定。
 
-> 当前状态：**APP v1.4（三页侧栏：热点控制 / 语音唤醒 / Root 权限）**。下载：[Releases · v1.4](https://github.com/deku772/icar03-hotspot/releases/tag/v1.4)（`adb install -r iCar03-HotspotControl-v1.4.apk`，沿用同一签名可覆盖升级）。热点部分仍是 v1.0 的形态（应用图标 + 开/关按钮置顶 + 明文预设 + 完全静默关闭 + 打开系统热点设置按钮）。v1.0 与 MiAuto 首页的同名按钮成对配套，供 ROM 差异导致静默通道失效时手动兜底。系统设置的 7 个 DEX 已全部反汇编，确认「车机上根本不存在开机自启热点的用户开关」，并定位到开机广播拉起热点的调用链；但 **无 root / 无系统签名时无法从系统侧真正禁用**，工程上采用事件驱动兜底。详见 [`docs/02-boot-hotspot-re.md`](docs/02-boot-hotspot-re.md)。
+> 本地开发版：**APP v1.6**，热点页已拆分为「本次关闭 / 本次开启」与「永久关闭 / 永久开启」；本次操作不改上电策略，下次上电自动恢复。
+>
+> 最新发布：**APP v1.4（三页侧栏：热点控制 / 语音唤醒 / Root 权限）**。下载：[Releases · v1.4](https://github.com/deku772/icar03-hotspot/releases/tag/v1.4)（`adb install -r iCar03-HotspotControl-v1.4.apk`，沿用同一签名可覆盖升级）。热点部分仍是 v1.0 的形态（应用图标 + 开/关按钮置顶 + 明文预设 + 完全静默关闭 + 打开系统热点设置按钮）。v1.0 与 MiAuto 首页的同名按钮成对配套，供 ROM 差异导致静默通道失效时手动兜底。系统设置的 7 个 DEX 已全部反汇编，确认「车机上根本不存在开机自启热点的用户开关」，并定位到开机广播拉起热点的调用链；但 **无 root / 无系统签名时无法从系统侧真正禁用**，工程上采用事件驱动兜底。详见 [`docs/02-boot-hotspot-re.md`](docs/02-boot-hotspot-re.md)。
 
 ---
 
@@ -62,10 +64,14 @@ root          无（/system/bin/sh: su: not found）
 ./scripts/icar03_app.sh guard-on      # 永久开启
 ./scripts/icar03_app.sh guard-none    # 恢复系统默认
 
-# 4. 单次操作（v0.7 起 off/on 默认走静默通道）
+# 4. 本次手动（暂停自动保持，下次上电恢复原策略）
+./scripts/icar03_app.sh once-off
+./scripts/icar03_app.sh once-on
+./scripts/icar03_app.sh status
+
+# 原始单次开关（不暂停守护；已有永久策略时通常应使用 once-off / once-on）
 ./scripts/icar03_app.sh off
 ./scripts/icar03_app.sh on
-./scripts/icar03_app.sh status
 ./scripts/icar03_app.sh silent-off    # 强制只走静默通道，失败也不弹界面
 ./scripts/icar03_app.sh read          # 从系统设置页读回名称/安全性/密码并预填
 ./scripts/icar03_app.sh setui "iCar 03" "123456789"   # 把内置预设写入车机（仅此一次显示设置页）
@@ -77,7 +83,7 @@ root          无（/system/bin/sh: su: not found）
 ./scripts/icar03_app.sh sysstate      # 系统侧真实热点状态
 ```
 
-也可以直接在 APP 界面操作：左侧导航 + 状态信息行 + 分段控件，UI 参照 `deku772/Icar03` 的 `UiKit.java` 规范实现。
+也可以直接在 APP 界面操作：「本次操作」只影响当前这一次；「上电策略」跨重启保持，点任一永久选项会立即结束本次手动并恢复自动保持。左侧导航 + 状态信息行 + 分段控件，UI 参照 `deku772/Icar03` 的 `UiKit.java` 规范实现。
 
 ### 手动授权（如果 ADB 不方便用脚本）
 
@@ -256,6 +262,14 @@ A11Y 的"请求通过系统开关"记录停在 22:18（v0.5 时代），22:39 �
 **关闭走静默通道，屏幕上不会出现任何界面**。界面每 2 秒刷新一次文字，仅 UI，不是控制轮询。
 
 > 按钮原本放在底部会被车机窗口挤出首屏，v0.8 提到顶部后不再需要滚动。
+
+## v1.6：本次手动与上电策略分离
+
+- 热点页新增「本次关闭 / 本次开启」，原来的两个按钮明确标为「永久关闭 / 永久开启」。
+- 本次操作写入独立的 `manual_once` 标记，不覆盖 `mode` 中的上电策略；状态广播、开机自检与守护服务都会暂停自动纠正。
+- 标记跨 APP 进程回收保留，但在真实 `BOOT_COMPLETED` / `QUICKBOOT_POWERON` 时清除；覆盖安装与关机广播本身不会清除。
+- 点任一永久选项或「恢复系统默认」会立即结束本次手动并恢复对应策略。
+- 新增 ADB 命令 `once-off` / `once-on`，便于不点界面直接验收。
 
 ## v1.4：侧栏加入「语音」与「Root」
 

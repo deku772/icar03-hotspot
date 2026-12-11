@@ -7,12 +7,18 @@ import android.os.Build;
 
 import java.lang.reflect.Method;
 
-/** 开机后拉起守护服务；系统约在开机 6 秒后才自动开热点，由守护持续巡检兜住。 */
+/** 开机后恢复上电策略；本次手动标记只在真实重上电时清除，覆盖安装不清除。 */
 public class BootReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context c, Intent intent) {
         String action = intent == null ? "" : String.valueOf(intent.getAction());
+        boolean powerCycle = Intent.ACTION_BOOT_COMPLETED.equals(action)
+                || "android.intent.action.QUICKBOOT_POWERON".equals(action);
+        if (powerCycle && HotspotCtl.isManualOnce(c)) {
+            HotspotCtl.setManualOnce(c, false);
+            HotspotCtl.log(c, "BOOT", "检测到重新上电，本次手动已结束，恢复原上电策略");
+        }
         String mode = HotspotCtl.mode(c);
         HotspotCtl.log(c, "BOOT", "收到 " + action + "，守护模式 = " + mode);
 
@@ -25,6 +31,10 @@ public class BootReceiver extends BroadcastReceiver {
             }
         }, "icar03-boot-root").start();
 
+        if (HotspotCtl.isManualOnce(c)) {
+            HotspotCtl.log(c, "BOOT", "应用更新不清除本次手动，本次上电继续暂停自动保持");
+            return;
+        }
         if (mode.equals("none")) {
             return;
         }

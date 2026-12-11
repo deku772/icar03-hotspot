@@ -30,7 +30,9 @@ public final class HotspotCtl {
 
     public static final String TAG = "ICAR03_HS";
     public static final String PREFS = "icar03_hotspot";
-    public static final String KEY_MODE = "mode";   // none | off | on
+    public static final String KEY_MODE = "mode";   // none | off | on（下次上电恢复的策略）
+    /** 本次手动接管：暂停自动保持，真实下次上电时清除，KEY_MODE 本身不被覆盖。 */
+    public static final String KEY_MANUAL_ONCE = "manual_once";
     public static final String KEY_SSID = "ssid";
     public static final String KEY_PASS = "pass";
     /** 开机后车机把热点名称/密码随机化，置位后强制重写一次。 */
@@ -381,6 +383,8 @@ public final class HotspotCtl {
         s.append("状态：").append(isOn(c) ? "热点已开启" : "热点已关闭")
                 .append("  (AP state=").append(st).append(")\n");
         s.append("网络接口：").append(join(tethered(c))).append('\n');
+        s.append("上电策略：").append(mode(c))
+                .append(" / 本次手动：").append(isManualOnce(c) ? "是（暂停自动保持）" : "否").append('\n');
         WifiConfiguration cfg = config(c);
         if (cfg != null && cfg.SSID != null) {
             s.append("反射读到名称：").append(unquote(cfg.SSID)).append('\n');
@@ -697,6 +701,25 @@ public final class HotspotCtl {
         return success;
     }
 
+    /** 进入本次手动状态；可在 UI 线程先执行，避免点击与热点广播竞争。 */
+    public static void prepareManualOnce(Context c) {
+        setManualOnce(c, true);
+        try {
+            c.stopService(new Intent(c, GuardService.class));
+        } catch (Throwable t) {
+            log(c, "ONCE", "停止守护服务失败（状态广播仍会被本次手动标记拦截）：" + brief(t));
+        }
+    }
+
+    /** 仅本次手动开关：保留上电策略，暂停守护，真实重启后由 BootReceiver 恢复。 */
+    public static boolean turnOnce(Context c, boolean enable, boolean quiet) {
+        prepareManualOnce(c);
+        log(c, "ONCE", "执行本次" + (enable ? "开启" : "关闭")
+                + "；上电策略保持为 " + mode(c) + "，下次上电恢复");
+        // turn() 串行化保证：若自动纠正已经在执行，手动操作会在它之后取得最终状态。
+        return turn(c, enable, quiet);
+    }
+
     /* ---------------- 通道 A2：ConnectivityManager 隐藏 API（静默） ---------------- */
     /*
      * 车机系统设置 APP（WifiHotspotManager.startWifiAp）正是反射
@@ -912,6 +935,7 @@ public final class HotspotCtl {
 
         SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         log(c, "DIAG", "当前守护模式 = " + p.getString(KEY_MODE, "none")
+                + " / 本次手动 = " + p.getBoolean(KEY_MANUAL_ONCE, false)
                 + " / 设定名称 = " + (p.getString(KEY_SSID, "").length() == 0 ? "(未设置)" : p.getString(KEY_SSID, "")));
         log(c, "DIAG", "日志文件 = " + logPath(c));
         log(c, "DIAG", "========== 诊断结束 ==========");
@@ -920,12 +944,26 @@ public final class HotspotCtl {
     /* ---------------- 偏好 ---------------- */
 
     public static void setMode(Context c, String mode) {
-        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_MODE, mode).commit();
-        log(c, "MODE", "守护模式已设为 " + mode);
+        SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        boolean wasManual = p.getBoolean(KEY_MANUAL_ONCE, false);
+        p.edit().putString(KEY_MODE, mode).putBoolean(KEY_MANUAL_ONCE, false).commit();
+        log(c, "MODE", "上电策略已设为 " + mode + (wasManual ? "，本次手动已结束" : ""));
     }
 
     public static String mode(Context c) {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_MODE, "none");
+    }
+
+    public static void setManualOnce(Context c, boolean active) {
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(KEY_MANUAL_ONCE, active).commit();
+        log(c, "ONCE", active ? "进入本次手动：暂停自动保持，上电策略不变"
+                : "结束本次手动：恢复上电策略");
+    }
+
+    public static boolean isManualOnce(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_MANUAL_ONCE, false);
     }
 
     public static void setForceCredentials(Context c, boolean force) {

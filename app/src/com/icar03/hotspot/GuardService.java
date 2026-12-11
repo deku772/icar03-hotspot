@@ -44,7 +44,8 @@ public class GuardService extends Service {
         handler = new Handler(worker.getLooper());
         foregroundNotify();
         running = true;
-        HotspotCtl.log(this, "GUARD", "服务启动，目标模式 = " + HotspotCtl.mode(this));
+        HotspotCtl.log(this, "GUARD", "服务启动，目标模式 = " + HotspotCtl.mode(this)
+                + "，本次手动 = " + HotspotCtl.isManualOnce(this));
         handler.post(tick);
     }
 
@@ -76,6 +77,11 @@ public class GuardService extends Service {
     }
 
     private void check() {
+        if (HotspotCtl.isManualOnce(this)) {
+            HotspotCtl.log(this, "GUARD", "本次手动生效中，暂停自动保持并退出；下次上电恢复原策略");
+            stopSelf();
+            return;
+        }
         String mode = HotspotCtl.mode(this);
         if (mode.equals("none")) {
             HotspotCtl.log(this, "GUARD", "模式已关闭，服务自行退出");

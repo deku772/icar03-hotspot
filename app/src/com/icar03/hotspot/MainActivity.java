@@ -26,8 +26,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * 三页侧栏界面（v1.4）：
- *   热点控制 —— 开/关热点、预设名称密码
+ * 三页侧栏界面（v1.6）：
+ *   热点控制 —— 本次开关 / 上电策略、预设名称密码
  *   语音唤醒 —— 停用/恢复腾讯语音引擎（com.tencent.supercar*）
  *   Root 权限 —— 开放/收紧厂商 telnetd 后门通道（127.0.0.1:23）
  *
@@ -58,6 +58,9 @@ public class MainActivity extends Activity {
     private TextView passValue;
     private TextView btnOff;
     private TextView btnOn;
+    private TextView btnOnceOff;
+    private TextView btnOnceOn;
+    private boolean hotspotBusy;
 
     // 语音页
     private TextView voiceValue;
@@ -173,7 +176,7 @@ public class MainActivity extends Activity {
             navHost.addView(navItem(keys[i], labels[i], i == 0));
         }
 
-        TextView note = text("设置会被记住，\n下次上电自动保持。", 22.75f, 0x8F000000, false);
+        TextView note = text("上电策略跨重启保持，\n本次操作仅当次有效。", 22.75f, 0x8F000000, false);
         note.setLineSpacing(dp(6), 1f);
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -213,6 +216,8 @@ public class MainActivity extends Activity {
         passValue = null;
         btnOff = null;
         btnOn = null;
+        btnOnceOff = null;
+        btnOnceOn = null;
         voiceValue = null;
         voiceDetail = null;
         rootValue = null;
@@ -240,14 +245,52 @@ public class MainActivity extends Activity {
     private void buildHotspotPage(LinearLayout c) {
         c.addView(pageHead(new HotspotIcon(this), "热点控制"));
 
+        TextView onceLabel = label("本次操作（暂停自动保持，下次上电恢复原策略）");
+        onceLabel.setPadding(0, 0, 0, dp(10));
+        c.addView(onceLabel);
+        LinearLayout onceRow = new LinearLayout(this);
+        onceRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams orp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(104));
+        orp.bottomMargin = dp(16);
+        onceRow.setLayoutParams(orp);
+
+        btnOnceOff = button("本次关闭", 0x4DA4A6BD);
+        LinearLayout.LayoutParams olp1 = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        olp1.rightMargin = dp(12);
+        btnOnceOff.setLayoutParams(olp1);
+        btnOnceOff.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                turnOnce(false);
+            }
+        });
+        onceRow.addView(btnOnceOff);
+
+        btnOnceOn = button("本次开启", 0x4DA4A6BD);
+        LinearLayout.LayoutParams olp2 = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        olp2.leftMargin = dp(12);
+        btnOnceOn.setLayoutParams(olp2);
+        btnOnceOn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                turnOnce(true);
+            }
+        });
+        onceRow.addView(btnOnceOn);
+        c.addView(onceRow);
+
+        TextView policyLabel = label("上电策略（持续自动保持；点选后立即恢复守护）");
+        policyLabel.setPadding(0, 0, 0, dp(10));
+        c.addView(policyLabel);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(110));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(104));
         rp.bottomMargin = dp(20);
         row.setLayoutParams(rp);
 
-        btnOff = button("关闭热点", 0xFF5C66BF);
+        btnOff = button("永久关闭", 0xFF5C66BF);
         LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.MATCH_PARENT, 1f);
         lp1.rightMargin = dp(12);
@@ -259,7 +302,7 @@ public class MainActivity extends Activity {
         });
         row.addView(btnOff);
 
-        btnOn = button("开启热点", 0xFF5C66BF);
+        btnOn = button("永久开启", 0xFF5C66BF);
         LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.MATCH_PARENT, 1f);
         lp2.leftMargin = dp(12);
@@ -282,6 +325,7 @@ public class MainActivity extends Activity {
         statusValue.setLayoutParams(sp);
         status.addView(statusValue);
         modeValue = text("—", 22.75f, 0x8F000000, false);
+        modeValue.setLineSpacing(dp(4), 1f);
         status.addView(modeValue);
         c.addView(status);
 
@@ -308,18 +352,23 @@ public class MainActivity extends Activity {
         TextView reset = text("恢复系统默认", 22.75f, 0xFF5C66BF, false);
         reset.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
+                if (hotspotBusy) {
+                    return;
+                }
                 HotspotCtl.setMode(MainActivity.this, "none");
-                toast("已恢复系统默认，不再记住选择");
+                stopService(new Intent(MainActivity.this, GuardService.class));
+                toast("已恢复系统默认，不再自动保持热点状态");
                 refresh();
             }
         });
         foot.addView(reset);
-        TextView ver = text("v1.4 · 热点 + 语音 + root", 22.75f, 0x8F000000, false);
+        TextView ver = text("v1.6 · 热点 + 语音 + root", 22.75f, 0x8F000000, false);
         ver.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         ver.setGravity(Gravity.RIGHT);
         foot.addView(ver);
         c.addView(foot);
+        setHotspotControlsEnabled(!hotspotBusy);
     }
 
     private void refresh() {
@@ -337,8 +386,12 @@ public class MainActivity extends Activity {
         statusValue.setTextColor(on ? 0xFFCA8A04 : 0xFF16A34A);
 
         String mode = HotspotCtl.mode(this);
-        modeValue.setText("已记住：" + ("off".equals(mode) ? "永久关闭（下次上电自动关）"
-                : "on".equals(mode) ? "永久开启" : "不干预（系统默认）"));
+        boolean manual = HotspotCtl.isManualOnce(this);
+        String policy = "off".equals(mode) ? "永久关闭"
+                : "on".equals(mode) ? "永久开启" : "系统默认（不干预）";
+        modeValue.setText(manual
+                ? "本次手动中：自动保持已暂停\n下次上电恢复：" + policy
+                : "上电策略：" + policy + "（跨重启保持）");
 
         SharedPreferences p = getSharedPreferences(HotspotCtl.PREFS, Context.MODE_PRIVATE);
         // 密码明文展示，不做任何掩码 / 圆点
@@ -349,35 +402,71 @@ public class MainActivity extends Activity {
             passValue.setText(p.getString(HotspotCtl.KEY_PASS, HotspotCtl.DEFAULT_PASS));
         }
         if (btnOff != null) {
-            btnOff.setBackground(cardBg("off".equals(mode) ? 0xFF5C66BF : 0x4DA4A6BD));
+            btnOff.setBackground(cardBg(!manual && "off".equals(mode) ? 0xFF5C66BF : 0x4DA4A6BD));
         }
         if (btnOn != null) {
-            btnOn.setBackground(cardBg("on".equals(mode) ? 0xFF5C66BF : 0x4DA4A6BD));
+            btnOn.setBackground(cardBg(!manual && "on".equals(mode) ? 0xFF5C66BF : 0x4DA4A6BD));
+        }
+        if (btnOnceOff != null) {
+            btnOnceOff.setBackground(cardBg(manual && !on ? 0xFF5C66BF : 0x4DA4A6BD));
+        }
+        if (btnOnceOn != null) {
+            btnOnceOn.setBackground(cardBg(manual && on ? 0xFF5C66BF : 0x4DA4A6BD));
         }
     }
 
-    /** 点开启/关闭：记住选择（跨重启）+ 立即执行（关闭走静默通道，不弹界面）。 */
+    private void setHotspotControlsEnabled(boolean enabled) {
+        TextView[] buttons = new TextView[]{btnOnceOff, btnOnceOn, btnOff, btnOn};
+        for (int i = 0; i < buttons.length; i++) {
+            if (buttons[i] != null) {
+                buttons[i].setEnabled(enabled);
+                buttons[i].setAlpha(enabled ? 1f : 0.55f);
+            }
+        }
+    }
+
+    /** 永久策略：结束本次手动，记住选择并立即执行。 */
     private void choose(final String mode) {
+        if (hotspotBusy) {
+            return;
+        }
         HotspotCtl.setMode(this, mode);
         try {
             startService(new Intent(this, GuardService.class));
         } catch (Throwable ignored) {
         }
-        final boolean want = mode.equals("on");
-        toast(want ? "正在开启热点…" : "正在静默关闭热点…");
+        performHotspotTurn(mode.equals("on"), false);
+    }
+
+    /** 本次操作：先暂停自动保持，再执行开关；KEY_MODE 保持不变。 */
+    private void turnOnce(final boolean want) {
+        if (hotspotBusy) {
+            return;
+        }
+        HotspotCtl.prepareManualOnce(this);
+        performHotspotTurn(want, true);
+    }
+
+    private void performHotspotTurn(final boolean want, final boolean once) {
+        hotspotBusy = true;
+        setHotspotControlsEnabled(false);
+        toast((once ? "本次" : "正在") + (want ? "开启热点…" : "静默关闭热点…"));
         refresh();
         new Thread(new Runnable() {
             public void run() {
                 final boolean ok = HotspotCtl.turn(MainActivity.this, want, true);
                 ui.post(new Runnable() {
                     public void run() {
+                        hotspotBusy = false;
+                        setHotspotControlsEnabled(true);
                         refresh();
-                        toast(ok ? (want ? "热点已开启" : "热点已静默关闭")
-                                : "操作未生效，详见日志");
+                        String result = ok ? (want ? "热点已开启" : "热点已静默关闭")
+                                : "操作未生效，详见日志";
+                        toast(ok && once ? result + "，仅本次有效" : result);
                     }
                 });
             }
-        }, "icar03-ui-turn").start();
+        }, once ? "icar03-ui-turn-once" : "icar03-ui-turn-policy").start();
     }
 
     /* ---------------- 语音页 ---------------- */
