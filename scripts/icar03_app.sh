@@ -66,7 +66,7 @@ case "${1:-help}" in
     if [ -f "$BACKUP" ]; then echo "最初备份：$(cat "$BACKUP")"; fi
     ;;
 
-  off|on|once-off|once-on|status|diag|a11y|read|dump|guard-off|guard-on|guard-none|carlink-on|carlink-off|clear|probe|silent-on|silent-off)
+  off|on|once-off|once-on|status|diag|a11y|read|dump|guard-off|guard-on|guard-none|root-boot-disable|root-boot-enable|carlink-on|carlink-off|clear|probe|silent-on|silent-off)
     cmd "$1"
     ;;
 
@@ -131,6 +131,8 @@ iCar 03 热点控制助手（Git Bash）
   ./icar03_app.sh a11y-on / a11y-off   启用 / 移除无障碍服务（保留原有服务）
   ./icar03_app.sh off | on             关闭 / 开启热点（不暂停已有守护策略）
   ./icar03_app.sh once-off | once-on   仅本次关闭 / 开启，下次上电恢复原策略
+  ./icar03_app.sh root-boot-disable     Root 禁用开机自启热点（pm disable-user）
+  ./icar03_app.sh root-boot-enable      Root 恢复开机自启热点
   ./icar03_app.sh status | diag        状态 / 完整诊断
   ./icar03_app.sh read                 从系统热点页读回名称/安全性/密码并预填
   ./icar03_app.sh setui "名称" "密码"  通过系统界面写入名称和密码

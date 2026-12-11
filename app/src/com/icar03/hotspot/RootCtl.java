@@ -24,8 +24,15 @@ final class RootCtl {
     static final String KEY_STATE = "root_state";
     static final String OPEN = "open";
     static final String LOCKED = "locked";
+    /** Root 禁用开机自启热点的接收器（pm disable-user）。 */
+    static final String KEY_BOOT_DISABLED = "root_boot_disabled";
 
     private static final String CHAIN = "ICAR03_ROOT";
+    // 逆向确认的开机自启热点链路里的两个接收器
+    private static final String BOOT_RCVR_1 =
+            "com.chery.carsettings/com.chery.systemsettingmodule.Receiver.BootBroadcastReceiver";
+    private static final String BOOT_RCVR_2 =
+            "com.chery.carsettings/com.chery.carsettingmodule.receiver.BootReceiver";
 
     private RootCtl() {
     }
@@ -101,6 +108,33 @@ final class RootCtl {
         }
         HotspotCtl.log(c, "ROOT", "root 通道 " + attempt + " 次都没连上，策略未重放");
         return false;
+    }
+
+    /** Root 禁用开机自启热点：pm disable-user 两个接收器。 */
+    static RootSh.Out disableBootAutoStart() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("pm disable-user --user 0 ").append(BOOT_RCVR_1).append('\n');
+        sb.append("pm disable-user --user 0 ").append(BOOT_RCVR_2).append('\n');
+        sb.append("pm list packages -d 2>&1 | head -5\n");
+        return RootSh.run(sb.toString());
+    }
+
+    /** Root 恢复开机自启热点：pm enable 两个接收器。 */
+    static RootSh.Out enableBootAutoStart() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("pm enable ").append(BOOT_RCVR_1).append('\n');
+        sb.append("pm enable ").append(BOOT_RCVR_2).append('\n');
+        return RootSh.run(sb.toString());
+    }
+
+    static boolean isBootAutoStartDisabled(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_BOOT_DISABLED, false);
+    }
+
+    static void setBootAutoStartDisabled(Context c, boolean v) {
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_BOOT_DISABLED, v).commit();
     }
 
     static final class Status {

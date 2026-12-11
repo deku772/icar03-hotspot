@@ -161,6 +161,21 @@ public class CmdReceiver extends BroadcastReceiver {
             RootCtl.Status st = RootCtl.status();
             HotspotCtl.log(c, "ROOT", "raw: " + st.raw.replace("\n", " ⏎ "));
             result(c, cmd, st.linked, "raw 已写入日志");
+        } else if (cmd.equals("root-boot-disable")) {
+            RootSh.Out o = RootCtl.disableBootAutoStart();
+            boolean ok = o.linked && o.code == 0;
+            if (ok) {
+                RootCtl.setBootAutoStartDisabled(c, true);
+            }
+            result(c, cmd, ok, ok ? "已禁用开机自启热点（需重启生效）"
+                    : (o.linked ? "pm 失败：exit=" + o.code : "root 通道不通"));
+        } else if (cmd.equals("root-boot-enable")) {
+            RootSh.Out o = RootCtl.enableBootAutoStart();
+            boolean ok = o.linked && o.code == 0;
+            if (ok) {
+                RootCtl.setBootAutoStartDisabled(c, false);
+            }
+            result(c, cmd, ok, ok ? "已恢复开机自启热点" : "root 通道不通");
         } else if (cmd.equals("voice-on") || cmd.equals("voice-off")) {
             boolean on = cmd.equals("voice-on");
             RootSh.Out o = on ? VoiceCtl.enable() : VoiceCtl.disable();
@@ -177,7 +192,7 @@ public class CmdReceiver extends BroadcastReceiver {
             result(c, cmd, true, "日志已清空");
         } else {
             result(c, cmd, false, "未知命令。可用：off | on | once-off | once-on | status | diag | a11y | "
-                    + "guard-off | guard-on | guard-none | carlink-on | carlink-off | set | "
+                    + "guard-off | guard-on | guard-none | root-boot-disable | root-boot-enable | "
                     + "root-open | root-locked | root-status | voice-on | voice-off | "
                     + "voice-status | clear");
         }

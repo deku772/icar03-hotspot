@@ -26,8 +26,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * 三页侧栏界面（v1.6）：
- *   热点控制 —— 本次开关 / 上电策略、预设名称密码
+ * 三页侧栏界面（v1.7）：
+ *   热点控制 —— 本次开关 / 上电策略 / Root 加固、预设名称密码
  *   语音唤醒 —— 停用/恢复腾讯语音引擎（com.tencent.supercar*）
  *   Root 权限 —— 开放/收紧厂商 telnetd 后门通道（127.0.0.1:23）
  *
@@ -61,6 +61,8 @@ public class MainActivity extends Activity {
     private TextView btnOnceOff;
     private TextView btnOnceOn;
     private boolean hotspotBusy;
+    private TextView btnRootDisable;
+    private TextView rootDisableValue;
 
     // 语音页
     private TextView voiceValue;
@@ -218,6 +220,8 @@ public class MainActivity extends Activity {
         btnOn = null;
         btnOnceOff = null;
         btnOnceOn = null;
+        btnRootDisable = null;
+        rootDisableValue = null;
         voiceValue = null;
         voiceDetail = null;
         rootValue = null;
@@ -362,7 +366,7 @@ public class MainActivity extends Activity {
             }
         });
         foot.addView(reset);
-        TextView ver = text("v1.6 · 热点 + 语音 + root", 22.75f, 0x8F000000, false);
+        TextView ver = text("v1.7 · 热点 + 语音 + root", 22.75f, 0x8F000000, false);
         ver.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         ver.setGravity(Gravity.RIGHT);
@@ -412,6 +416,17 @@ public class MainActivity extends Activity {
         }
         if (btnOnceOn != null) {
             btnOnceOn.setBackground(cardBg(manual && on ? 0xFF5C66BF : 0x4DA4A6BD));
+        }
+        if (btnRootDisable != null) {
+            boolean bootDisabled = RootCtl.isBootAutoStartDisabled(this);
+            btnRootDisable.setText(bootDisabled ? "恢复开机自启" : "禁用开机自启");
+            btnRootDisable.setBackground(cardBg(bootDisabled ? 0xFF5C66BF : 0x4DA4A6BD));
+        }
+        if (rootDisableValue != null) {
+            boolean bootDisabled = RootCtl.isBootAutoStartDisabled(this);
+            rootDisableValue.setText(bootDisabled
+                    ? "已禁用开机自启：系统不会自动拉起热点（需 root 通道，重启保持）"
+                    : "未禁用：开机后系统仍会自动开启热点（事件驱动兜底会关闭）");
         }
     }
 
@@ -467,6 +482,41 @@ public class MainActivity extends Activity {
                 });
             }
         }, once ? "icar03-ui-turn-once" : "icar03-ui-turn-policy").start();
+    }
+
+    /** Root 加固：切换开机自启热点的禁用状态。 */
+    private void toggleRootBootDisable() {
+        if (hotspotBusy) {
+            return;
+        }
+        final boolean currentlyDisabled = RootCtl.isBootAutoStartDisabled(this);
+        hotspotBusy = true;
+        setHotspotControlsEnabled(false);
+        toast(currentlyDisabled ? "正在恢复开机自启…" : "正在禁用开机自启…");
+        refresh();
+        new Thread(new Runnable() {
+            public void run() {
+                RootSh.Out o = currentlyDisabled
+                        ? RootCtl.enableBootAutoStart()
+                        : RootCtl.disableBootAutoStart();
+                final boolean ok = o.linked && o.code == 0;
+                if (ok) {
+                    RootCtl.setBootAutoStartDisabled(MainActivity.this, !currentlyDisabled);
+                }
+                ui.post(new Runnable() {
+                    public void run() {
+                        hotspotBusy = false;
+                        setHotspotControlsEnabled(true);
+                        refresh();
+                        if (ok) {
+                            toast(currentlyDisabled ? "已恢复开机自启" : "已禁用开机自启，热点不再自动开启");
+                        } else {
+                            toast("操作失败：" + (o.linked ? "exit=" + o.code : "root 通道不通"));
+                        }
+                    }
+                });
+            }
+        }, "icar03-root-boot").start();
     }
 
     /* ---------------- 语音页 ---------------- */
